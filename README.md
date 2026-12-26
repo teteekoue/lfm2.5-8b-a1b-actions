@@ -31,9 +31,17 @@ curl https://<url>.trycloudflare.com/v1/chat/completions \
   -H "Content-Type: application/json" \
   -d '{"model":"LFM2.5-8B-A1B-Q4_K_M",
        "messages":[{"role":"user","content":"Bonjour ! Présente-toi."}],
-       "max_tokens":256}'
+       "max_tokens":2048, "temperature":0.2, "top_k":80, "stream":false}'
 ```
 
+> ⚠️ **Le modèle est reasoning : budget `max_tokens` généreux (≥ 1024–2048).** Les premiers
+> tokens partent en chaîne de pensée (`reasoning_content`) ; avec `max_tokens` trop petit,
+> `choices[0].message.content` reste vide et `finish_reason` vaut `"length"`.
+> Côté client OpenAI SDK : lis aussi `choices[0].message.reasoning_content` (extension
+> non-standard) et passe `top_k` via `extra_body={"top_k": 80}`. En streaming, affiche un
+> indicateur « réflexion… » tant que `delta.reasoning_content` arrive, puis `delta.content`.
+> Mesuré sur cette infra (run 51954158611) : ~23,3 tok/s decode, ~33–44 tok/s prefill (petits prompts).
+>
 > ⚠️ Le Quick Tunnel est **éphémère et public** : quiconque possède l'URL peut appeler le modèle
 > jusqu'à la fin du job. Définis le secret **`LLAMA_API_KEY`** (Settings → Secrets → Actions)
 > pour exiger un `Authorization: Bearer <clé>`.
@@ -67,7 +75,6 @@ mesure prefill (`prompt_per_second`) et decode (`predicted_per_second`) via l'AP
 Un push sur la branche de travail avec le marqueur `[deploy-serveur]` dans le message du commit
 déclenche directement le mode serveur (contexte max, tunnel ~5 h 20). Un push sans marqueur
 relance un simple smoke test. Le dispatch manuel reste disponible via **Run workflow**.
-Ne monter à `-c 65536`/`131072` que pour des jobs d'analyse longue.
 
 ## Limites
 
