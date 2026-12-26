@@ -1,7 +1,7 @@
 # ============================================================================
 #  Inférence IA locale SANS GPU sur les runners gratuits GitHub Actions
-#  Modèle : Liquid AI LFM2.5-8B-A1B (8,3B paramètres total, ~1,5B actifs)
-#  Quantification : Q4_K_M via llama.cpp — ~4,8 Go, contexte jusqu'à 128 000 tokens
+#  Modèle : Huihui LFM2.5-8B-A1B Abliterated, i1 Q4_K_M (~5,16 Go)
+#  Contexte fixe : 131072 tokens, KV cache q8_0
 #
 #  Modes :
 #    - smoke   : prompt libre → réponse dans les logs + résumé (via llama-server local)
@@ -9,14 +9,14 @@
 #                → API OpenAI-compatible accessible depuis TON PC
 #
 #  Déclencheurs :
-#    - workflow_dispatch : choix mode / prompt / duree_minutes / contexte
+#    - workflow_dispatch : choix mode / prompt / duree_minutes
 #    - push [deploy-serveur] sur la branche courante : déploiement serveur
 #      automatique (contexte MAX 131072, tunnel actif ~5h20)
 #
 #  Dépôt public → minutes gratuites illimitées (job plafonné à 6 h).
-#  Cache : binaires llama.cpp + modèle GGUF choisi (≤ ~5,2 Go) via actions/cache (10 Go).
+#  Cache : binaires llama.cpp + modèle GGUF ablitéré (~5,16 Go).
 # ============================================================================
-name: "Inference IA LFM2.5-8B-A1B (CPU gratuit)"
+name: "Inference Huihui LFM2.5-8B-A1B Abliterated (128k)"
 
 on:
   workflow_dispatch:
@@ -28,13 +28,6 @@ on:
         options:
           - smoke
           - serveur
-      modele:
-        description: "Version du modèle à lancer"
-        type: choice
-        default: standard
-        options:
-          - standard
-          - abliterated
       prompt:
         description: "Prompt envoye au modele (mode smoke)"
         type: string
@@ -44,16 +37,6 @@ on:
         description: "Mode serveur : duree de vie du serveur en minutes (max 330)"
         type: string
         default: "45"
-      contexte:
-        description: "Fenetre de contexte en tokens (KV cache q8_0 divise sa RAM par ~2)"
-        type: choice
-        default: "131072"
-        options:
-          - "8192"
-          - "16384"
-          - "32768"
-          - "65536"
-          - "131072"
   # Déploiement serveur automatique sur push avec marqueur [deploy-serveur].
   # Push sans marqueur = simple smoke test (garde le pipeline vert).
   push:
@@ -74,16 +57,16 @@ permissions:
 
 jobs:
   inference:
-    name: "LFM2.5-8B-A1B (Q4_K_M) sur 4 vCPU"
+    name: "Huihui LFM2.5-8B-A1B Abliterated (128k, 4 vCPU)"
     runs-on: ubuntu-latest
     timeout-minutes: 360
 
     env:
-      MODEL_VARIANT: ${{ github.event.inputs.modele == 'abliterated' && 'abliterated' || 'standard' }}
-      MODEL_NAME: ${{ github.event.inputs.modele == 'abliterated' && 'Huihui-LFM2.5-8B-A1B-abliterated.i1-Q4_K_M' || 'LFM2.5-8B-A1B-Q4_K_M' }}
-      MODEL_URL: ${{ github.event.inputs.modele == 'abliterated' && 'https://huggingface.co/mradermacher/Huihui-LFM2.5-8B-A1B-abliterated-i1-GGUF/resolve/main/Huihui-LFM2.5-8B-A1B-abliterated.i1-Q4_K_M.gguf' || 'https://huggingface.co/LiquidAI/LFM2.5-8B-A1B-GGUF/resolve/main/LFM2.5-8B-A1B-Q4_K_M.gguf' }}
-      MODEL_FILE: ${{ github.event.inputs.modele == 'abliterated' && 'Huihui-LFM2.5-8B-A1B-abliterated.i1-Q4_K_M.gguf' || 'LFM2.5-8B-A1B-Q4_K_M.gguf' }}
-      MODEL_DIR: ${{ github.event.inputs.modele == 'abliterated' && 'models-abliterated' || 'models' }}
+      MODEL_NAME: Huihui-LFM2.5-8B-A1B-abliterated.i1-Q4_K_M
+      MODEL_URL: https://huggingface.co/mradermacher/Huihui-LFM2.5-8B-A1B-abliterated-i1-GGUF/resolve/main/Huihui-LFM2.5-8B-A1B-abliterated.i1-Q4_K_M.gguf
+      MODEL_FILE: Huihui-LFM2.5-8B-A1B-abliterated.i1-Q4_K_M.gguf
+      MODEL_DIR: models-abliterated
+      MODEL_CONTEXT: "131072"
 
     steps:
       - name: Ressources du runner (disque / RAM / CPU)
@@ -99,12 +82,11 @@ jobs:
           COMMIT_MSG: ${{ github.event.head_commit.message }}
           INPUT_MODE: ${{ github.event.inputs.mode }}
           INPUT_DUREE: ${{ github.event.inputs.duree_minutes }}
-          INPUT_CTX: ${{ github.event.inputs.contexte }}
         run: |
           set -euo pipefail
           if [ "$EVENT_NAME" = "push" ]; then
             if printf '%s' "$COMMIT_MSG" | grep -qF '[deploy-serveur]'; then
-              echo "Déploiement serveur déclenché par push (contexte MAX 131072, tunnel ~320 min)"
+              echo "Déploiement ablitéré 128k déclenché par push (tunnel ~320 min)"
               {
                 echo "mode=serveur"
                 echo "duree=320"
@@ -112,11 +94,11 @@ jobs:
                 echo "deploy=true"
               } >> "$GITHUB_OUTPUT"
             else
-              echo "Smoke test standard (push sans marqueur [deploy-serveur])"
+              echo "Smoke test ablitéré 128k (push sans marqueur [deploy-serveur])"
               {
                 echo "mode=smoke"
                 echo "duree=10"
-                echo "contexte=16384"
+                echo "contexte=131072"
                 echo "deploy=false"
               } >> "$GITHUB_OUTPUT"
             fi
@@ -124,13 +106,13 @@ jobs:
             {
               echo "mode=${INPUT_MODE:-smoke}"
               echo "duree=${INPUT_DUREE:-45}"
-              echo "contexte=${INPUT_CTX:-131072}"
+              echo "contexte=${MODEL_CONTEXT}"
               echo "deploy=false"
             } >> "$GITHUB_OUTPUT"
           fi
 
       # -------------------------------------------------------------------
-      #  Cache : binaires llama.cpp + modèle GGUF choisi (plafond cache = 10 Go)
+      #  Cache : binaires llama.cpp + unique modèle GGUF ablitéré
       # -------------------------------------------------------------------
       - name: Cache llama.cpp + modele GGUF
         id: cache-ai
@@ -138,9 +120,9 @@ jobs:
         with:
           path: |
             ~/llama.cpp/build/bin
-            ~/models${{ github.event.inputs.modele == 'abliterated' && '-abliterated' || '' }}
-          key: lfm25-${{ github.event.inputs.modele == 'abliterated' && 'abliterated-' || '' }}8b-a1b-q4km-v3
-          restore-keys: lfm25-${{ github.event.inputs.modele == 'abliterated' && 'abliterated-' || '8b-a1b-' }}
+            ~/models-abliterated
+          key: lfm25-abliterated-8b-a1b-q4km-v3
+          restore-keys: lfm25-abliterated-8b-a1b-q4km-
           save-always: true # conserver le cache meme si un step d'inference echoue
 
       - name: Installer les dependances de build
@@ -161,7 +143,7 @@ jobs:
             -j "$(nproc)" --target llama-cli llama-server
           "$HOME/llama.cpp/build/bin/llama-cli" --version || true
 
-      - name: Telecharger le modele selectionne (~4,8–5,2 Go)
+      - name: Telecharger le modele ablitere (~5,16 Go)
         if: steps.cache-ai.outputs.cache-hit != 'true'
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }} # optionnel : seulement si le depot HF devient restreint
@@ -215,7 +197,7 @@ jobs:
       # ===================================================================
       #  MODE smoke : inference ponctuelle via llama-server + API locale
       # ===================================================================
-      - name: "Mode smoke — inference du modèle sélectionné"
+      - name: "Mode smoke — inference ablitérée en contexte 128k"
         if: steps.cfg.outputs.mode == 'smoke'
         env:
           PROMPT: ${{ github.event.inputs.prompt }}
@@ -263,7 +245,7 @@ jobs:
           jq -n --arg p "$PROMPT" --arg model "$MODEL_NAME" \
             '{model:$model,
               messages:[{role:"user",content:$p}],
-              max_tokens:512, temperature:0.2, top_k:80, stream:false}' \
+              max_tokens:2048, temperature:0.2, top_k:80, stream:false}' \
             > "$RUNNER_TEMP/payload.json"
           echo "::group::Requete JSON"; cat "$RUNNER_TEMP/payload.json"; echo "::endgroup::"
 
@@ -305,20 +287,18 @@ jobs:
       - name: "Mode serveur — demarrer llama-server (OpenAI-compatible)"
         if: steps.cfg.outputs.mode == 'serveur'
         env:
-          LLAMA_API_KEY: ${{ secrets.LLAMA_API_KEY }} # optionnel mais CONSEILLE (sinon l'URL est ouverte)
+          LLAMA_API_KEY: ${{ secrets.LLAMA_API_KEY }}
           CTX: ${{ steps.cfg.outputs.contexte }}
         run: |
           set -euo pipefail
           KEY_ARGS=()
-          if [ "$MODEL_VARIANT" = "abliterated" ] && [ -z "${LLAMA_API_KEY:-}" ]; then
-            echo "::error::Le mode serveur avec le modèle abliterated exige le secret LLAMA_API_KEY pour protéger l'API publique."
+          if [ -z "${LLAMA_API_KEY:-}" ]; then
+            echo "::error::Le mode serveur exige le secret LLAMA_API_KEY pour protéger l'API publique."
             exit 1
           fi
           if [ -n "${LLAMA_API_KEY:-}" ]; then
             KEY_ARGS+=(--api-key "$LLAMA_API_KEY")
             echo "Authentification par cle active (secret LLAMA_API_KEY)."
-          else
-            echo "::warning::Aucune cle configuree — toute personne connaissant l'URL du tunnel pourra appeler le modele. Ajoute le secret LLAMA_API_KEY pour proteger l'API."
           fi
           echo "Contexte : ${CTX} tokens (KV cache q8_0)"
           nohup "$HOME/llama.cpp/build/bin/llama-server" \
@@ -376,18 +356,18 @@ jobs:
             echo "- **URL du tunnel** : \`$URL\`"
             echo "- **API compatible OpenAI** : \`$URL/v1/chat/completions\`"
             echo "- **Modele** : $MODEL_NAME"
-            echo "- **Contexte max** : 131 072 tokens (KV cache q8_0)"
+            echo "- **Contexte configuré** : 131 072 tokens (KV cache q8_0)"
             echo ""
             echo "### Depuis ton ordinateur"
             echo ""
             echo '```bash'
             echo "curl $URL/v1/chat/completions \\"
             echo "  -H \"Content-Type: application/json\" \\"
-            echo "  -H \"Authorization: Bearer <LLAMA_API_KEY>\"   # seulement si le secret est defini"
-            echo "  -d '{\"model\":\"$MODEL_NAME\",\"messages\":[{\"role\":\"user\",\"content\":\"Bonjour ! Présente-toi en une phrase.\"}],\"max_tokens\":256}'"
+            echo "  -H \"Authorization: Bearer <LLAMA_API_KEY>\""
+            echo "  -d '{\"model\":\"$MODEL_NAME\",\"messages\":[{\"role\":\"user\",\"content\":\"Bonjour ! Présente-toi en une phrase.\"}],\"max_tokens\":2048}'"
             echo '```'
             echo ""
-            echo "> ⚠️ L'URL est publique pour quiconque la possede. Sans secret \`LLAMA_API_KEY\`, aucune authentification n'est requise."
+            echo "> L'URL est publique, mais les requêtes nécessitent la clé \`LLAMA_API_KEY\`."
             echo "> Le tunnel **meurt a la fin du job** (ou apres la duree choisie)."
           } >> "$GITHUB_STEP_SUMMARY"
 

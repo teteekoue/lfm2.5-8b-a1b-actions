@@ -4,9 +4,9 @@
 > les PR initiales sont fusionnées dans `main`.
 
 ## Ce que c'est
-Exécuter un LLM **100 % gratuitement et sans GPU** sur les runners publics GitHub
-Actions de ce dépôt : **Liquid AI LFM2.5-8B-A1B** (MoE, 8,3B total / ~1,5B actifs)
-quantifié **Q4_K_M**, servi par **llama.cpp `llama-server`**, exposé :
+Exécuter **Huihui LFM2.5-8B-A1B Abliterated i1 Q4_K_M** sur les runners CPU publics
+GitHub Actions, servi par **llama.cpp `llama-server`** avec un contexte fixe de **131072**,
+exposé :
 1. ponctuellement (mode `smoke`) dans les logs/résumés du job ;
 2. via **Cloudflare Quick Tunnel** (mode `serveur`) : API OpenAI-compatible éphémère
    (`https://<random>.trycloudflare.com`), pour intégrer depuis n'importe quel poste/appli.
@@ -43,10 +43,9 @@ aussi la latence HTTP totale ; les valeurs détaillées sont publiées dans le r
 8. **Récupération de l'URL éphémère** : publier un statut de déploiement GitHub `llama-api`
    pendant le serveur ; `scripts/current-api-url.sh` interroge l'API GitHub et ne persiste
    pas le tunnel dans le dépôt.
-9. **Modèle sélectionnable** : le dispatch manuel peut utiliser le modèle officiel (défaut)
-   ou le GGUF communautaire Huihui ablitéré i1 Q4_K_M (~5,16 Go), téléchargé dans un cache
-   séparé. Sa licence amont est LFM Open License v1.0 ; le modèle réduit les refus et son
-   comportement n'a pas été évalué indépendamment ici. Le mode serveur l'exige protégé par
+9. **Modèle unique** : le GGUF communautaire Huihui ablitéré i1 Q4_K_M (~5,16 Go), avec
+   contexte llama.cpp fixé à 131072 tokens (128k natifs du modèle) et cache K/V q8_0.
+   Son comportement n'a pas été évalué indépendamment ici. Le mode serveur exige
    `LLAMA_API_KEY`.
 
 ## Pièges rencontrés (ne pas retomber dedans)
@@ -83,8 +82,7 @@ aussi la latence HTTP totale ; les valeurs détaillées sont publiées dans le r
   (attention : un tel job doit poster via `GITHUB_TOKEN` limité, jamais en clair).
 
 ## Liens utiles
-- Modèle + GGUF : https://huggingface.co/LiquidAI/LFM2.5-8B-A1B-GGUF
-- Variante ablitérée GGUF : https://huggingface.co/mradermacher/Huihui-LFM2.5-8B-A1B-abliterated-i1-GGUF
+- GGUF utilisé : https://huggingface.co/mradermacher/Huihui-LFM2.5-8B-A1B-abliterated-i1-GGUF
 - Docs Liquid AI : https://docs.liquid.ai (recommandations de sampling, reasoning)
 - Workflow : `.github/workflows/lfm25-inference.yml`
 - PRs : [#1](https://github.com/teteekoue/lfm2.5-8b-a1b-actions/pull/1) workflow ·

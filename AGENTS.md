@@ -12,8 +12,9 @@
    Le `LLAMA_API_KEY` va dans **Settings → Secrets and variables → Actions**.
 3. **PR vers `main` obligatoire** ; jamais de push direct sur `main` ;
    une seule branche d'agent par session.
-4. **Sampling et contexte** : temp 0.2 / top_k 80 / repeat_penalty 1.05 ; contexte par
-   défaut **131072** ; KV cache **q8_0** ; `-t 4`. Ne pas « optimiser » sans mesure.
+4. **Sampling et contexte** : temp 0.2 / top_k 80 / repeat_penalty 1.05 ; le seul modèle
+   est Huihui LFM2.5-8B-A1B Abliterated i1 Q4_K_M ; contexte fixe **131072** ;
+   KV cache **q8_0** ; `-t 4`. Ne pas « optimiser » sans mesure.
 5. **Modèle reasoning** : budget `max_tokens` ≥ 1024–2048 ; `content` vide n'est pas
    un bug (cf. README). Toute génération affichée aux humains doit distinguer
    `reasoning_content` de `content`.
@@ -21,17 +22,15 @@
 ## Le workflow en 30 secondes
 `.github/workflows/lfm25-inference.yml` — job unique `inference`, permissions minimales
 `deployments: write` pour publier l'URL éphémère.
-- Dispatch manuel (humain) : **Actions → Run workflow** avec `mode` / `modele` / `prompt` /
-  `duree_minutes` / `contexte`.
-- `modele=standard` (défaut) conserve le modèle LiquidAI officiel ; `modele=abliterated`
-  télécharge le GGUF Huihui i1 Q4_K_M dans un cache distinct. En mode serveur, ce choix
-  exige `LLAMA_API_KEY` ; ne jamais publier cette variante sur le tunnel sans authentification.
-- Push avec `[deploy-serveur]` dans le message **sur `main`** :
-  mode serveur forcé (contexte 131072, tunnel ~5h20). Push sans marqueur ⇒ smoke test.
+- Dispatch manuel (humain) : **Actions → Run workflow** avec `mode` / `prompt` /
+  `duree_minutes`. Le modèle ablitéré et le contexte 131072 sont fixes.
+- L'API du mode serveur exige `LLAMA_API_KEY` ; ne jamais ouvrir le tunnel sans authentification.
+- Push avec `[deploy-serveur]` dans le message sur `main` : mode serveur forcé
+  (contexte 131072, tunnel ~5h20). Push sans marqueur ⇒ smoke test en contexte 131072.
 - Les pull requests qui modifient le workflow lancent aussi un test smoke.
 - En mode serveur, l'URL active est publiée dans le statut GitHub Deployment `llama-api` ;
   `bash scripts/current-api-url.sh` la récupère sans lire les logs.
-- Cache `actions/cache` clé `lfm25-8b-a1b-q4km-v3` : restore binaires + modèle ;
+- Cache `actions/cache` clé `lfm25-abliterated-8b-a1b-q4km-v3` : restore binaires + modèle ;
   `save-always: true` ; le step de vérification re-télécharge le modèle si taille < 4 Go.
 - Construire avec `GGML_NATIVE=OFF` : les runners GitHub Actions peuvent exposer des jeux
   d'instructions CPU différents ; ne jamais restaurer un binaire optimisé pour un hôte.
