@@ -39,6 +39,15 @@ Prompt libre → la réponse est affichée dans les logs du job (et le résumé 
    dans les logs + résumé de l'étape.
 3. Le job reste en ligne `duree_minutes` (défaut 45, max 330) en surveillant les deux processus.
 
+Pour récupérer l'URL courante depuis un terminal authentifié avec `gh` :
+
+```bash
+bash scripts/current-api-url.sh
+```
+
+Le workflow publie l'URL comme statut temporaire dans GitHub Deployments ; elle n'est pas
+enregistrée dans le dépôt. Le script ne renvoie une URL que pendant que le serveur est actif.
+
 ```bash
 curl https://<url>.trycloudflare.com/v1/chat/completions \
   -H "Content-Type: application/json" \
