@@ -33,11 +33,12 @@ aussi la latence HTTP totale ; les valeurs détaillées sont publiées dans le r
    par le propriétaire : « contexte maximum (son max), pas 16k ».
 4. **llama.cpp, pas PyTorch** : binaire < 50 Mo, AVX2, zéro dépendance Python.
 5. **Quick Tunnel** (`cloudflared tunnel --url`) : pas de compte Cloudflare ;
-   URL aléatoire ; durée de vie = job (≤ ~5 h 20). Usage : démo/dev **éphémère**.
+   URL aléatoire ; durée de vie = job, arrêt prévu cinq heures après son démarrage
+   (le job a une limite de sécurité de six heures). Usage : démo/dev **éphémère**.
 6. **Déploiement par push `[deploy-serveur]`** : le jeton GitHub App du sandbox renvoie
    **403 sur `workflow_dispatch`** (« Resource not accessible by integration »).
    Le push reste autorisé ⇒ marqueur dans le message du commit pour forcer
-   `mode=serveur`, `contexte=131072`, `duree=320`. Le humain peut dispatcher par le bouton.
+   `mode=serveur`, `contexte=131072`. Le humain peut dispatcher par le bouton.
 7. **Sampling Liquid AI** : temp 0.2 / top_k 80 / repeat_penalty 1.05 — ne pas modifier
    sans mesure chiffrée.
 8. **Récupération de l'URL éphémère** : publier un statut de déploiement GitHub `llama-api`
@@ -46,7 +47,7 @@ aussi la latence HTTP totale ; les valeurs détaillées sont publiées dans le r
 9. **Modèle unique** : le GGUF communautaire Huihui ablitéré i1 Q4_K_M (~5,16 Go), avec
    contexte llama.cpp fixé à 131072 tokens (128k natifs du modèle) et cache K/V q8_0.
    Son comportement n'a pas été évalué indépendamment ici. Le mode serveur exige
-   `LLAMA_API_KEY`.
+   `LLAMA_API_KEY`, stockée uniquement dans les secrets GitHub Actions (pas dans le dépôt).
 
 ## Pièges rencontrés (ne pas retomber dedans)
 - **Échec silencieux llama-cli** (stderr non capturé, TTY requis) → tout passe par

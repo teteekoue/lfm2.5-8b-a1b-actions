@@ -22,11 +22,13 @@
 ## Le workflow en 30 secondes
 `.github/workflows/lfm25-inference.yml` — job unique `inference`, permissions minimales
 `deployments: write` pour publier l'URL éphémère.
-- Dispatch manuel (humain) : **Actions → Run workflow** avec `mode` / `prompt` /
-  `duree_minutes`. Le modèle ablitéré et le contexte 131072 sont fixes.
+- Dispatch manuel (humain) : **Actions → Run workflow** avec `mode` / `prompt`.
+  Le modèle ablitéré, le contexte 131072 et la durée maximale de 5 h depuis le
+  démarrage du job sont fixes.
 - L'API du mode serveur exige `LLAMA_API_KEY` ; ne jamais ouvrir le tunnel sans authentification.
 - Push avec `[deploy-serveur]` dans le message sur `main` : mode serveur forcé
-  (contexte 131072, tunnel ~5h20). Push sans marqueur ⇒ smoke test en contexte 131072.
+  (contexte 131072, arrêt après 5 h depuis le démarrage du job). Push sans marqueur
+  ⇒ smoke test en contexte 131072.
 - Les pull requests qui modifient le workflow lancent aussi un test smoke.
 - En mode serveur, l'URL active est publiée dans le statut GitHub Deployment `llama-api` ;
   `bash scripts/current-api-url.sh` la récupère sans lire les logs.
@@ -62,7 +64,7 @@ Et les métriques côté serveur sont dans le résumé du run (étape « Benchma
 | Step smoke/serveur en échec | régression du script | step `Logs (en cas d'échec)` ; corriger ; le push sur le workflow redéclenche le test (si le trigger vise la branche) |
 | Quick Tunnel KO | échec cloudflared côté runner | lire `cloudflared.log` dans les logs de l'étape ; souvent transitoire → réessayer |
 | `content: ""` / troncature | CoT dépasse `max_tokens` | doubler `max_tokens` ; afficher `reasoning_content` |
-| Run coupé à 6h | keepalive trop long | réduire `duree_minutes` / marqueur [deploy-serveur] |
+| Run coupé avant 5h | préparation du modèle/build ou runner interrompu | le délai de 5 h commence au début du job; vérifier le statut et les étapes du run |
 | Restauration de cache « bizarre » | corruption > 10 Go ou zstd | vérifier tailles (step vérification) ; incrémenter la clé `v3` si besoin |
 
 ## Politique de contribution
