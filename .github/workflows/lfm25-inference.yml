@@ -74,6 +74,7 @@ jobs:
             ~/models
           key: lfm25-8b-a1b-q4km-v1
           restore-keys: lfm25-8b-a1b-q4km-
+          save-always: true # conserver le cache meme si un step d'inference echoue
 
       - name: Installer les dependances de build
         if: steps.cache-ai.outputs.cache-hit != 'true'
