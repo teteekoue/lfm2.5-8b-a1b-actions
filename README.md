@@ -14,10 +14,12 @@ indépendamment ici. Vérifie les conditions de licence du modèle avant tout us
 ## Lancer le service
 
 1. Dans **Settings → Secrets and variables → Actions**, configure le secret `LLAMA_API_KEY`.
-   Il protège l'API publique; ne l'inscris jamais dans le dépôt.
+   Le workflow conserve la même clé entre les lancements; elle protège l'API publique.
+   Ne l'inscris jamais dans le dépôt.
 2. Ouvre [Actions → Inference Huihui LFM2.5-8B-A1B Abliterated (128k)](https://github.com/teteekoue/lfm2.5-8b-a1b-actions/actions/workflows/lfm25-inference.yml).
-3. Choisis **Run workflow**, `mode=serveur`, puis la durée souhaitée (45 minutes par défaut,
-   330 minutes maximum). Le modèle et le contexte 128k sont fixes.
+3. Choisis **Run workflow** et `mode=serveur`. Le job s'arrête cinq heures après son
+   démarrage; le chargement du modèle est inclus dans ces cinq heures. Le modèle et le
+   contexte 128k sont fixes.
 4. Récupère l'URL HTTPS temporaire dans le résumé du run ou avec
    `bash scripts/current-api-url.sh` (nécessite `gh` authentifié).
 
@@ -62,7 +64,7 @@ dans une application navigateur.
 | Cache KV | q8_0 pour K et V |
 | Runner | `ubuntu-latest`, CPU, 4 threads |
 | Sampling | température 0,2; top-k 80; répétition 1,05 |
-| Durée du serveur | 45 min par défaut; 330 min maximum |
+| Durée maximale du job serveur | 5 h depuis le démarrage du job (chargement inclus) |
 | Taille GGUF | environ 5,16 Go |
 
 `max_tokens` limite la génération et doit laisser de la place dans le contexte pour le prompt.

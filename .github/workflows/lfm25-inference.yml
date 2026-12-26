@@ -9,11 +9,12 @@
 #                → API OpenAI-compatible accessible depuis TON PC
 #
 #  Déclencheurs :
-#    - workflow_dispatch : choix mode / prompt / duree_minutes
+#    - workflow_dispatch : choix du mode / prompt
 #    - push [deploy-serveur] sur la branche courante : déploiement serveur
-#      automatique (contexte MAX 131072, tunnel actif ~5h20)
+#      automatique (contexte 131072, arrêt 5 h après le début du job)
 #
-#  Dépôt public → minutes gratuites illimitées (job plafonné à 6 h).
+#  Dépôt public → minutes gratuites illimitées (job plafonné à 6 h,
+#  serveur arrêté après 5 h au maximum depuis le lancement du job).
 #  Cache : binaires llama.cpp + modèle GGUF ablitéré (~5,16 Go).
 # ============================================================================
 name: "Inference Huihui LFM2.5-8B-A1B Abliterated (128k)"
@@ -33,10 +34,6 @@ on:
         type: string
         required: true
         default: "Resume en 5 lignes les bonnes pratiques de securite pour un workflow GitHub Actions."
-      duree_minutes:
-        description: "Mode serveur : duree de vie du serveur en minutes (max 330)"
-        type: string
-        default: "45"
   # Déploiement serveur automatique sur push avec marqueur [deploy-serveur].
   # Push sans marqueur = simple smoke test (garde le pipeline vert).
   push:
@@ -81,15 +78,14 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           COMMIT_MSG: ${{ github.event.head_commit.message }}
           INPUT_MODE: ${{ github.event.inputs.mode }}
-          INPUT_DUREE: ${{ github.event.inputs.duree_minutes }}
         run: |
           set -euo pipefail
+          echo "started_at=$(date +%s)" >> "$GITHUB_OUTPUT"
           if [ "$EVENT_NAME" = "push" ]; then
             if printf '%s' "$COMMIT_MSG" | grep -qF '[deploy-serveur]'; then
-              echo "Déploiement ablitéré 128k déclenché par push (tunnel ~320 min)"
+              echo "Déploiement ablitéré 128k déclenché par push (arrêt après 5 h)"
               {
                 echo "mode=serveur"
-                echo "duree=320"
                 echo "contexte=131072"
                 echo "deploy=true"
               } >> "$GITHUB_OUTPUT"
@@ -97,7 +93,6 @@ jobs:
               echo "Smoke test ablitéré 128k (push sans marqueur [deploy-serveur])"
               {
                 echo "mode=smoke"
-                echo "duree=10"
                 echo "contexte=131072"
                 echo "deploy=false"
               } >> "$GITHUB_OUTPUT"
@@ -105,7 +100,6 @@ jobs:
           else
             {
               echo "mode=${INPUT_MODE:-smoke}"
-              echo "duree=${INPUT_DUREE:-45}"
               echo "contexte=${MODEL_CONTEXT}"
               echo "deploy=false"
             } >> "$GITHUB_OUTPUT"
@@ -446,23 +440,28 @@ jobs:
       - name: "Mode serveur — maintenir en ligne et surveiller"
         if: steps.cfg.outputs.mode == 'serveur'
         env:
-          DUREE: ${{ steps.cfg.outputs.duree }}
+          STARTED_AT: ${{ steps.cfg.outputs.started_at }}
         run: |
           set -euo pipefail
-          MIN="${DUREE:-45}"
-          [[ "$MIN" =~ ^[0-9]+$ ]] || { echo "duree_minutes invalide ($MIN), 45 par defaut"; MIN=45; }
-          if [ "$MIN" -gt 330 ]; then echo "Plafonne a 330 minutes"; MIN=330; fi
+          DEADLINE=$((STARTED_AT + 5 * 60 * 60))
           echo "==============================================="
           echo "  Tunnel actif  : ${QUICK_TUNNEL_URL}"
-          echo "  Duree prevue  : ${MIN} minutes"
+          echo "  Arret maximal : 5 h apres le debut du job"
           echo "==============================================="
-          for ((i = 1; i <= MIN; i++)); do
-            sleep 60
+          while true; do
+            NOW=$(date +%s)
+            RESTANT=$((DEADLINE - NOW))
+            if [ "$RESTANT" -le 0 ]; then break; fi
+            if [ "$RESTANT" -lt 60 ]; then ATTENTE="$RESTANT"; else ATTENTE=60; fi
+            sleep "$ATTENTE"
+            NOW=$(date +%s)
+            if [ "$NOW" -ge "$DEADLINE" ]; then break; fi
             pgrep -x llama-server > /dev/null || { echo "::error::llama-server est mort"; tail -60 "$RUNNER_TEMP/llama-server.log"; exit 1; }
             pgrep -x cloudflared  > /dev/null || { echo "::error::cloudflared est mort";  tail -80 "$RUNNER_TEMP/cloudflared.log"; exit 1; }
-            echo "${i}/${MIN} min ecoulees — tunnel toujours actif"
+            ECOULE=$(( (NOW - STARTED_AT) / 60 ))
+            echo "${ECOULE} min ecoulees — tunnel toujours actif"
           done
-          echo "Fin de la fenetre de disponibilite. Le job va se terminer."
+          echo "Limite de 5 h depuis le lancement du job atteinte. Le tunnel va s'arreter."
 
       - name: "Mode serveur — fermer le statut de déploiement temporaire"
         if: always() && steps.cfg.outputs.mode == 'serveur' && steps.publish-deployment.outputs.deployment_id != ''
