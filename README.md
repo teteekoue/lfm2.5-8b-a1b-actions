@@ -1,154 +1,90 @@
-# lfm2.5-8b-a1b-actions
+# Huihui LFM2.5-8B-A1B Abliterated — API CPU gratuite
 
-> Inférence **100 % gratuite et sans GPU** d'un LLM sur les runners publics
-> GitHub Actions — **Liquid AI LFM2.5-8B-A1B** via llama.cpp, exposé partout :
-> logs de CI, ou API OpenAI-compatible éphémère via **Cloudflare Quick Tunnel**.
+Ce dépôt lance **Huihui LFM2.5-8B-A1B Abliterated i1 Q4_K_M** avec
+[`llama.cpp`](https://github.com/ggml-org/llama.cpp) sur un runner CPU public GitHub Actions.
+Le serveur peut être exposé temporairement comme API compatible OpenAI via un Cloudflare
+Quick Tunnel. Le workflow utilise uniquement cette variante et configure son contexte à
+**131 072 tokens (128k)** avec cache KV `q8_0`.
 
-## Pourquoi ce projet
+Le modèle GGUF communautaire (~5,16 Go) vient de
+[mradermacher/Huihui-LFM2.5-8B-A1B-abliterated-i1-GGUF](https://huggingface.co/mradermacher/Huihui-LFM2.5-8B-A1B-abliterated-i1-GGUF).
+Cette variante est annoncée comme réduisant les refus; son comportement n'est pas évalué
+indépendamment ici. Vérifie les conditions de licence du modèle avant tout usage commercial.
 
-GitHub Actions exécute n'importe quel workflow gratuitement sur un dépôt **public**
-(minutes illimitées, job ≤ 6 h, 4 vCPU / 16 Go RAM / ~10 Go disque libre). Un modèle
-MoE à ~1,5B paramètres actifs par token (~4,8 Go en Q4_K_M) y tourne confortablement,
-contexte maximal inclus.
+## Lancer le service
 
-```
-Ton PC / ton appli
-      │  HTTPS (Bearer optionnel via LLAMA_API_KEY)
-      ▼
-Cloudflare Quick Tunnel  (https://<random>.trycloudflare.com — éphémère)
-      │
-      ▼
-Runner ubuntu-latest : llama-server (-t 4, contexte ≤ 131 072, KV cache q8_0)
-      │
-      ▼
-LFM2.5-8B-A1B-Q4_K_M.gguf  (~4,8 Go — cache actions/cache « lfm25-8b-a1b-q4km-v2 »)
-```
+1. Dans **Settings → Secrets and variables → Actions**, configure le secret `LLAMA_API_KEY`.
+   Il protège l'API publique; ne l'inscris jamais dans le dépôt.
+2. Ouvre [Actions → Inference Huihui LFM2.5-8B-A1B Abliterated (128k)](https://github.com/teteekoue/lfm2.5-8b-a1b-actions/actions/workflows/lfm25-inference.yml).
+3. Choisis **Run workflow**, `mode=serveur`, puis la durée souhaitée (45 minutes par défaut,
+   330 minutes maximum). Le modèle et le contexte 128k sont fixes.
+4. Récupère l'URL HTTPS temporaire dans le résumé du run ou avec
+   `bash scripts/current-api-url.sh` (nécessite `gh` authentifié).
 
-## Utilisation
+Le mode `smoke` démarre le même modèle avec le même contexte et effectue une requête locale
+de validation, sans tunnel public. Un push avec `[deploy-serveur]` dans son message lance le
+mode serveur; les autres pushes couverts par le workflow font un smoke test.
 
-**Actions → « Inference IA LFM2.5-8B-A1B (CPU gratuit) » → Run workflow**
+## Utiliser l'API
 
-🔗 Lien direct : https://github.com/teteekoue/lfm2.5-8b-a1b-actions/actions/workflows/lfm25-inference.yml
-
-### Mode `smoke` — test rapide (~2–5 min une fois le cache chaud)
-Prompt libre → la réponse est affichée dans les logs du job (et le résumé de l'étape).
-
-### Mode `serveur` — l'IA accessible depuis ton PC
-1. `llama-server` démarre (API **compatible OpenAI** : `/v1/chat/completions`, `/v1/models`, `/health`).
-2. `cloudflared` ouvre un **Cloudflare Quick Tunnel** → URL `trycloudflare.com` affichée
-   dans les logs + résumé de l'étape.
-3. Le job reste en ligne `duree_minutes` (défaut 45, max 330) en surveillant les deux processus.
-
-Au lancement manuel, choisis `modele=standard` ou `modele=abliterated`. Le modèle standard
-reste le défaut. La variante ablitérée utilise
-[Huihui-LFM2.5-8B-A1B-abliterated i1 Q4_K_M](https://huggingface.co/mradermacher/Huihui-LFM2.5-8B-A1B-abliterated-i1-GGUF)
-(~5,16 Go); son premier lancement télécharge et met en cache son propre fichier.
-Cette variante communautaire est annoncée comme réduisant les refus de sécurité et n'est pas
-évaluée indépendamment par ce dépôt. Pour l'exposer via le tunnel, configure obligatoirement
-le secret `LLAMA_API_KEY`. Utilise comme champ `model` la valeur retournée par `/v1/models`.
-
-Pour récupérer l'URL courante depuis un terminal authentifié avec `gh` :
+L'URL de tunnel change à chaque lancement et cesse de fonctionner à l'arrêt du job. Utilise
+la base URL `https://<url-active>.trycloudflare.com/v1` et le nom de modèle exact
+`Huihui-LFM2.5-8B-A1B-abliterated.i1-Q4_K_M`.
 
 ```bash
-bash scripts/current-api-url.sh
+export API_BASE='https://<url-active>.trycloudflare.com'
+export LLAMA_API_KEY='<valeur du secret configuré dans GitHub Actions>'
+
+curl "$API_BASE/v1/chat/completions" \
+  -H "Authorization: Bearer $LLAMA_API_KEY" \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "model": "Huihui-LFM2.5-8B-A1B-abliterated.i1-Q4_K_M",
+    "messages": [{"role": "user", "content": "Bonjour, présente-toi en une phrase."}],
+    "max_tokens": 2048,
+    "temperature": 0.2,
+    "stream": false
+  }'
 ```
 
-Le workflow publie l'URL comme statut temporaire dans GitHub Deployments ; elle n'est pas
-enregistrée dans le dépôt. Le script ne renvoie une URL que pendant que le serveur est actif.
+Les routes utiles sont `/health`, `/v1/models` et `/v1/chat/completions`. Les requêtes
+nécessitent `Authorization: Bearer <LLAMA_API_KEY>`. Pour un SDK OpenAI-compatible, configure
+`base_url` avec `https://<url-active>.trycloudflare.com/v1`, la même clé comme `api_key`, et le
+nom du modèle ci-dessus. Garde la clé dans un backend ou un gestionnaire de secrets, jamais
+dans une application navigateur.
 
-```bash
-curl https://<url>.trycloudflare.com/v1/chat/completions \
-  -H "Content-Type: application/json" \
-  -d '{"model":"LFM2.5-8B-A1B-Q4_K_M",
-       "messages":[{"role":"user","content":"Bonjour ! Présente-toi."}],
-       "max_tokens":2048, "temperature":0.2, "top_k":80, "stream":false}'
-```
+## Paramètres et performances
 
-## Entrées du workflow
-
-| Entrée | Défaut | Rôle |
-|---|---|---|
-| `mode` | `smoke` | `smoke` (réponse dans les logs) ou `serveur` (tunnel public) |
-| `modele` | `standard` | `standard` ou variante communautaire `abliterated` |
-| `prompt` | prompt sécurité GitHub | Prompt du mode smoke |
-| `duree_minutes` | `45` | Durée de vie du mode serveur (≤ 330 min) |
-| `contexte` | **`131072`** | 8192 / 16384 / 32768 / 65536 / 131072 (max du modèle) — KV cache `q8_0` (~1,6 Go à 128k) |
-
-Secrets (Settings → Secrets and variables → Actions) :
-
-| Secret | Rôle |
+| Paramètre | Valeur |
 |---|---|
-| `LLAMA_API_KEY` | Exige `Authorization: Bearer <clé>` sur l'API en mode serveur; obligatoire pour `modele=abliterated` |
-| `HF_TOKEN` | Téléchargement du modèle si le dépôt Hugging Face devient restreint |
+| Modèle | Huihui LFM2.5-8B-A1B Abliterated i1 Q4_K_M |
+| Contexte llama.cpp | **131 072 tokens (128k)** |
+| Cache KV | q8_0 pour K et V |
+| Runner | `ubuntu-latest`, CPU, 4 threads |
+| Sampling | température 0,2; top-k 80; répétition 1,05 |
+| Durée du serveur | 45 min par défaut; 330 min maximum |
+| Taille GGUF | environ 5,16 Go |
 
-## Performances (4 vCPU)
+`max_tokens` limite la génération et doit laisser de la place dans le contexte pour le prompt.
+Le modèle produit du raisonnement dans le champ non standard `reasoning_content` avant sa
+réponse dans `content`; prévois un budget de génération généreux (souvent 1024–2048 tokens)
+et vérifie `finish_reason` si `content` est vide.
 
-| Étape | Attendu | **Mesuré** (run [#51954158611](https://github.com/teteekoue/lfm2.5-8b-a1b-actions/actions/runs/51954158611)) |
-|---|---|---|
-| Prefill (lecture du prompt) | 60–110 tok/s | ~33–44 tok/s sur petits prompts |
-| Decode, contexte < 8k | 18–25 tok/s | **~23,3 tok/s** ✅ |
-| Decode, contexte 64k–128k | 8–14 tok/s | à mesurer via le benchmark intégré |
-
-### Benchmarks intégrés
-
-En mode `serveur`, une étape **« Benchmark d'inference (vitesses) »** mesure la latence HTTP
-totale et `prompt_per_second` / `predicted_per_second` via l'API locale (champ `timings`) sur
-3 prompts (question courte, prefill lourd ~3 000 tokens, explication créative). Résultats dans
-les logs et le résumé du job. Les changements du workflow sont aussi testés sur les pull requests.
-
-## ⚠️ Le modèle est reasoning — l'erreur n°1 à éviter
-
-LFM2.5-8B-A1B émet d'abord sa **chaîne de pensée** en `reasoning_content`, puis la réponse en
-`content`. Avec un `max_tokens` trop faible, la CoT consomme tout le budget :
-`content` vide + `finish_reason: "length"`.
-
-**Règles** : `max_tokens` ≥ **1024–2048** ; lis aussi `choices[0].message.reasoning_content`
-(extension non-standard) côté client ; `top_k` est hors-spec OpenAI
-(`extra_body={"top_k": 80}` avec le SDK). En streaming, affiche un indicateur « réflexion… »
-tant que `delta.reasoning_content` arrive, puis `delta.content`.
-
-```python
-from openai import OpenAI
-client = OpenAI(base_url="https://<url>.trycloudflare.com/v1", api_key="au-choix")
-
-r = client.chat.completions.create(
-    model="LFM2.5-8B-A1B-Q4_K_M",
-    messages=[{"role": "user", "content": "Ta question"}],
-    max_tokens=2048, temperature=0.2, stream=True,
-    extra_body={"top_k": 80},
-)
-for chunk in r:
-    delta = chunk.choices[0].delta
-    if getattr(delta, "reasoning_content", None):
-        pass  # réflexion…
-    elif delta.content:
-        print(delta.content, end="", flush=True)
-```
-
-## Déploiement automatique par push
-
-Un push sur `main` contenant `[deploy-serveur]` dans le message du commit
-déclenche directement le mode serveur (contexte 131072,
-tunnel ~5 h 20). Un push sans marqueur relance un simple smoke test.
-Le dispatch manuel reste disponible via **Run workflow** ci-dessus.
+Le débit dépend du runner et de la longueur du contexte. Le test précédent en contexte 32k a
+mesuré environ 33,5 tokens/s en génération; le débit à 128k sera rapporté par le benchmark
+du nouveau run et peut être inférieur.
 
 ## Limites
 
-- Tunnel Quick = **démo**, pas un service de production (URL publique, durée de vie = job).
-- Pas idéal pour du code lourd ni la culture générale sans contexte : préfère le **RAG**.
-- Dépôt public ⇒ tout ce qui est commité est public : aucun secret, aucune URL de tunnel courante dans Git.
+- Le runner et le Quick Tunnel sont éphémères, non adaptés à la production ou à une forte
+  charge; l'URL n'est pas réservée et disparaît à la fin du workflow.
+- L'API est joignable publiquement, mais protégée par `LLAMA_API_KEY`. Ne diffuse pas la clé.
+- L'inférence se fait sur CPU uniquement; pas de GPU ni d'instance permanente.
+- Le cache GitHub conserve le GGUF ablitéré et les binaires llama.cpp pour réduire les
+  téléchargements et recompilations.
 
-## Licence du modèle
+## Fichiers
 
-LFM Open License v1.0 — libre pour la recherche / usage non commercial, et commercial
-sous 10 M$ de CA annuel (au-delà : licence commerciale Liquid AI).
-https://huggingface.co/LiquidAI/LFM2.5-8B-A1B-GGUF
-
-## Structure
-
-```
-.github/workflows/lfm25-inference.yml   # le pipeline (dispatch + push [deploy-serveur])
-README.md                               # ce fichier
-CONTEXT.md                              # mémoire de projet (choix, mesures, pièges)
-AGENTS.md                               # mode d'emploi pour agents/LLM contributeurs
-```
+- `.github/workflows/lfm25-inference.yml` : téléchargement/cache, smoke test et serveur API.
+- `scripts/current-api-url.sh` : récupère l'URL active depuis les GitHub Deployments.
+- `CONTEXT.md` : décisions techniques et historique de dépannage.
