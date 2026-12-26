@@ -72,8 +72,8 @@ jobs:
           path: |
             ~/llama.cpp/build/bin
             ~/models
-          key: lfm25-8b-a1b-q4km-v1
-          restore-keys: lfm25-8b-a1b-q4km-
+          key: lfm25-8b-a1b-q4km-v2
+          restore-keys: lfm25-8b-a1b-
           save-always: true # conserver le cache meme si un step d'inference echoue
 
       - name: Installer les dependances de build
@@ -116,11 +116,34 @@ jobs:
             exit 1
           fi
 
-      - name: Verifier que le modele et llama.cpp sont utilisables
+      - name: Verifier le modele (taille) et auto-reparer si le cache est corrompu
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
         run: |
           set -euo pipefail
-          ls -lh "$HOME/models/$MODEL_FILE"
-          "$HOME/llama.cpp/build/bin/llama-server" --version || true
+          FILE="$HOME/models/$MODEL_FILE"
+          MIN_BYTES=4000000000
+          if [ -f "$FILE" ]; then
+            SIZE=$(stat -c%s "$FILE")
+            echo "Taille du modele : $SIZE octets"
+          else
+            SIZE=0
+          fi
+          if [ "$SIZE" -lt "$MIN_BYTES" ]; then
+            echo "::warning::Modele absent ou trop petit ($SIZE octets) — re-telechargement complet…"
+            mkdir -p "$HOME/models"
+            AUTH_ARGS=()
+            if [ -n "${HF_TOKEN:-}" ]; then AUTH_ARGS+=(-H "Authorization: Bearer $HF_TOKEN"); fi
+            curl -fL --retry 5 --retry-delay 10 "${AUTH_ARGS[@]}" "$MODEL_URL" -o "$FILE"
+            SIZE=$(stat -c%s "$FILE")
+            echo "Apres re-telechargement : $SIZE octets"
+            if [ "$SIZE" -lt "$MIN_BYTES" ]; then
+              echo "::error::Modele toujours trop petit ($SIZE octets) apres re-telechargement."
+              exit 1
+            fi
+          fi
+          ls -lh "$HOME/models"
+          "$HOME/llama.cpp/build/bin/llama-server" --version || { echo "::error::llama-server introuvable/cassee dans le cache — incremente la cle cache."; exit 1; }
 
       # ===================================================================
       #  MODE smoke : inference ponctuelle via llama-server + API locale
@@ -149,22 +172,25 @@ jobs:
           SRV=$!
           trap 'kill $SRV 2>/dev/null || true' EXIT
 
-          for i in $(seq 1 120); do
-            if curl -fsS http://127.0.0.1:8080/health > /dev/null 2>&1; then
+          for i in $(seq 1 180); do
+            if curl -fsS --max-time 5 http://127.0.0.1:8080/health > /dev/null 2>&1; then
               echo "llama-server pret apres $((i * 2))s"; break
             fi
             if ! kill -0 "$SRV" 2>/dev/null; then
               echo "::error::llama-server s'est arrete pendant le chargement"
-              tail -150 "$RUNNER_TEMP/llama-server.log"
+              tail -200 "$RUNNER_TEMP/llama-server.log"
               exit 1
             fi
-            if [ "$i" -eq 120 ]; then
-              echo "::error::llama-server ne repond pas sur /health apres 240s"
-              tail -150 "$RUNNER_TEMP/llama-server.log"
+            if [ "$i" -eq 180 ]; then
+              echo "::error::llama-server ne repond pas sur /health apres 360s"
+              tail -200 "$RUNNER_TEMP/llama-server.log"
               exit 1
             fi
             sleep 2
           done
+          echo "::group::Modeles exposes par l'API"
+          curl -fsS --max-time 10 http://127.0.0.1:8080/v1/models || echo "(/v1/models indisponible)"
+          echo "::endgroup::"
 
           jq -n --arg p "$PROMPT" \
             '{model:"LFM2.5-8B-A1B-Q4_K_M",
@@ -173,12 +199,22 @@ jobs:
             > "$RUNNER_TEMP/payload.json"
           echo "::group::Requete JSON"; cat "$RUNNER_TEMP/payload.json"; echo "::endgroup::"
 
-          HTTP_CODE=$(curl -fsS -X POST http://127.0.0.1:8080/v1/chat/completions \
+          set +e
+          HTTP_CODE=$(curl -sS -X POST http://127.0.0.1:8080/v1/chat/completions \
+            --retry 3 --retry-delay 3 --retry-all-errors --max-time 300 \
             -H "Content-Type: application/json" \
             -d @"$RUNNER_TEMP/payload.json" \
             -o "$RUNNER_TEMP/response.json" \
-            -w "%{http_code}") || { echo "::error::La requete vers l'API locale a echoue"; tail -120 "$RUNNER_TEMP/llama-server.log"; exit 1; }
-          echo "HTTP $HTTP_CODE"
+            -w "%{http_code}")
+          CURL_EXIT=$?
+          set -e
+          echo "HTTP $HTTP_CODE (curl exit $CURL_EXIT)"
+          if [ "$CURL_EXIT" -ne 0 ]; then
+            echo "::error::La requete vers l'API locale a echoue (curl exit $CURL_EXIT, HTTP $HTTP_CODE)"
+            echo "::group::response.json (si present)"; cat "$RUNNER_TEMP/response.json" 2>/dev/null; echo "::endgroup::"
+            echo "::group::llama-server.log"; tail -200 "$RUNNER_TEMP/llama-server.log"; echo "::endgroup::"
+            exit 1
+          fi
           echo "::group::Reponse brute (JSON)"; jq '.' "$RUNNER_TEMP/response.json"; echo "::endgroup::"
 
           CONTENU=$(jq -r '.choices[0].message.content // "ERREUR: pas de choices[].message.content"' "$RUNNER_TEMP/response.json")
