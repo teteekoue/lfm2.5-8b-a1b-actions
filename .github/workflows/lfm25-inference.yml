@@ -4,7 +4,7 @@
 #  Quantification : Q4_K_M via llama.cpp — ~4,8 Go, contexte jusqu'à 128k
 #
 #  Deux modes (workflow_dispatch) :
-#    - smoke   : prompt libre → réponse affichée dans les logs (< 2 min une fois en cache)
+#    - smoke   : prompt libre → réponse affichée dans les logs + résumé d'étape
 #    - serveur : llama-server + Cloudflare Quick Tunnel (https://xxxx.trycloudflare.com)
 #                pour accéder au modèle depuis TON ordinateur pendant N minutes
 #
@@ -32,7 +32,7 @@ on:
         description: "Mode serveur uniquement : duree de vie du serveur en minutes (max 330)"
         type: string
         default: "45"
-  # Auto-test : se declenche une seule fois a la creation de ce fichier sur la branche.
+  # Auto-test : se declenche lors de la modification de ce fichier sur la branche.
   push:
     branches:
       - arena/d2c0d7cb-lfm3-8b-actions
@@ -119,11 +119,12 @@ jobs:
         run: |
           set -euo pipefail
           ls -lh "$HOME/models/$MODEL_FILE"
-          "$HOME/llama.cpp/build/bin/llama-cli" --version || echo "(llama-cli --version non supporte)"
           "$HOME/llama.cpp/build/bin/llama-server" --version || true
 
       # ===================================================================
-      #  MODE smoke : inference ponctuelle, reponse dans les logs
+      #  MODE smoke : inference ponctuelle via llama-server + API locale
+      #  (plus fiable qu'un appel CLI : pas de dependance aux flags de
+      #   llama-cli, template de chat applique cote serveur)
       # ===================================================================
       - name: "Mode smoke — inference LFM2.5-8B-A1B"
         if: github.event_name == 'push' || github.event.inputs.mode == 'smoke'
@@ -135,27 +136,62 @@ jobs:
           echo "::group::Prompt"
           echo "$PROMPT"
           echo "::endgroup::"
+
           # Sampling recommande par Liquid AI : temp 0.2 / top_k 80 / repeat_penalty 1.05
-          # Streaming vers logs + tee vers fichier pour le resume d'etape.
-          set +e
-          timeout 900 "$HOME/llama.cpp/build/bin/llama-cli" \
+          nohup "$HOME/llama.cpp/build/bin/llama-server" \
             -m "$HOME/models/$MODEL_FILE" \
-            -t 4 -b 512 -c 16384 \
+            -t 4 -c 16384 \
             --cache-type-k q8_0 --cache-type-v q8_0 \
             --temp 0.2 --top-k 80 --repeat-penalty 1.05 \
-            -n 512 --no-conversation \
-            -p "$PROMPT" | tee "$RUNNER_TEMP/reponse.txt"
-          CODE=${PIPESTATUS[0]}
-          set -e
-          echo "Code de sortie llama-cli : $CODE"
+            --host 127.0.0.1 --port 8080 \
+            > "$RUNNER_TEMP/llama-server.log" 2>&1 &
+          SRV=$!
+          trap 'kill $SRV 2>/dev/null || true' EXIT
+
+          for i in $(seq 1 120); do
+            if curl -fsS http://127.0.0.1:8080/health > /dev/null 2>&1; then
+              echo "llama-server pret apres $((i * 2))s"; break
+            fi
+            if ! kill -0 "$SRV" 2>/dev/null; then
+              echo "::error::llama-server s'est arrete pendant le chargement"
+              tail -150 "$RUNNER_TEMP/llama-server.log"
+              exit 1
+            fi
+            if [ "$i" -eq 120 ]; then
+              echo "::error::llama-server ne repond pas sur /health apres 240s"
+              tail -150 "$RUNNER_TEMP/llama-server.log"
+              exit 1
+            fi
+            sleep 2
+          done
+
+          jq -n --arg p "$PROMPT" \
+            '{model:"LFM2.5-8B-A1B-Q4_K_M",
+              messages:[{role:"user",content:$p}],
+              max_tokens:512, temperature:0.2, top_k:80, stream:false}' \
+            > "$RUNNER_TEMP/payload.json"
+          echo "::group::Requete JSON"; cat "$RUNNER_TEMP/payload.json"; echo "::endgroup::"
+
+          HTTP_CODE=$(curl -fsS -X POST http://127.0.0.1:8080/v1/chat/completions \
+            -H "Content-Type: application/json" \
+            -d @"$RUNNER_TEMP/payload.json" \
+            -o "$RUNNER_TEMP/response.json" \
+            -w "%{http_code}") || { echo "::error::La requete vers l'API locale a echoue"; tail -120 "$RUNNER_TEMP/llama-server.log"; exit 1; }
+          echo "HTTP $HTTP_CODE"
+          echo "::group::Reponse brute (JSON)"; jq '.' "$RUNNER_TEMP/response.json"; echo "::endgroup::"
+
+          CONTENU=$(jq -r '.choices[0].message.content // "ERREUR: pas de choices[].message.content"' "$RUNNER_TEMP/response.json")
+          echo "================ REPONSE ================"
+          echo "$CONTENU"
+          echo "========================================="
           {
             echo "## Reponse du modele (LFM2.5-8B-A1B)"
             echo ""
             echo '```'
-            cat "$RUNNER_TEMP/reponse.txt"
+            echo "$CONTENU"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
-          exit "$CODE"
+          kill "$SRV" 2>/dev/null || true
 
       # ===================================================================
       #  MODE serveur : llama-server + Cloudflare Quick Tunnel
@@ -183,15 +219,15 @@ jobs:
             "${KEY_ARGS[@]}" \
             > "$RUNNER_TEMP/llama-server.log" 2>&1 &
           echo "llama-server PID : $!"
-          # Attente du chargement du modele (jusqu'a ~3 min)
-          for i in $(seq 1 90); do
+          # Attente du chargement du modele (jusqu'a ~4 min)
+          for i in $(seq 1 120); do
             if curl -fsS http://127.0.0.1:8080/health > /dev/null 2>&1; then
               echo "llama-server OK apres $((i * 2))s"
               break
             fi
-            if [ "$i" -eq 90 ]; then
-              echo "::error::llama-server ne repond pas sur /health apres 180s"
-              tail -100 "$RUNNER_TEMP/llama-server.log"
+            if [ "$i" -eq 120 ]; then
+              echo "::error::llama-server ne repond pas sur /health apres 240s"
+              tail -150 "$RUNNER_TEMP/llama-server.log"
               exit 1
             fi
             sleep 2
@@ -257,8 +293,8 @@ jobs:
           echo "==============================================="
           for ((i = 1; i <= MIN; i++)); do
             sleep 60
-            pgrep -x llama-server > /dev/null || { echo "::error::llama-server est mort"; tail -40 "$RUNNER_TEMP/llama-server.log"; exit 1; }
-            pgrep -x cloudflared  > /dev/null || { echo "::error::cloudflared est mort";  tail -60 "$RUNNER_TEMP/cloudflared.log"; exit 1; }
+            pgrep -x llama-server > /dev/null || { echo "::error::llama-server est mort"; tail -60 "$RUNNER_TEMP/llama-server.log"; exit 1; }
+            pgrep -x cloudflared  > /dev/null || { echo "::error::cloudflared est mort";  tail -80 "$RUNNER_TEMP/cloudflared.log"; exit 1; }
             echo "${i}/${MIN} min ecoulees — tunnel toujours actif"
           done
           echo "Fin de la fenetre de disponibilite. Le job va se terminer."
@@ -266,6 +302,6 @@ jobs:
       - name: Logs (en cas d'echec)
         if: failure()
         run: |
-          echo "===== llama-server.log ====="; tail -60 "$RUNNER_TEMP/llama-server.log" || true
-          echo "===== cloudflared.log ======"; tail -80 "$RUNNER_TEMP/cloudflared.log" || true
-          echo "===== reponse.txt =========="; tail -30 "$RUNNER_TEMP/reponse.txt" || true
+          echo "===== llama-server.log ====="; tail -80 "$RUNNER_TEMP/llama-server.log" || true
+          echo "===== cloudflared.log ======"; tail -100 "$RUNNER_TEMP/cloudflared.log" || true
+          echo "===== response.json ========"; cat "$RUNNER_TEMP/response.json" 2>/dev/null || true
