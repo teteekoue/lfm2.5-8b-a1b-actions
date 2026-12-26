@@ -139,7 +139,7 @@ jobs:
           path: |
             ~/llama.cpp/build/bin
             ~/models${{ github.event.inputs.modele == 'abliterated' && '-abliterated' || '' }}
-          key: lfm25-${{ github.event.inputs.modele == 'abliterated' && 'abliterated-' || '' }}8b-a1b-q4km-v2
+          key: lfm25-${{ github.event.inputs.modele == 'abliterated' && 'abliterated-' || '' }}8b-a1b-q4km-v3
           restore-keys: lfm25-${{ github.event.inputs.modele == 'abliterated' && 'abliterated-' || '8b-a1b-' }}
           save-always: true # conserver le cache meme si un step d'inference echoue
 
@@ -156,7 +156,7 @@ jobs:
           rm -rf "$HOME/llama.cpp"
           git clone --depth 1 https://github.com/ggml-org/llama.cpp "$HOME/llama.cpp"
           cmake -S "$HOME/llama.cpp" -B "$HOME/llama.cpp/build" \
-            -DGGML_NATIVE=ON -DCMAKE_BUILD_TYPE=Release
+            -DGGML_NATIVE=OFF -DCMAKE_BUILD_TYPE=Release
           cmake --build "$HOME/llama.cpp/build" --config Release \
             -j "$(nproc)" --target llama-cli llama-server
           "$HOME/llama.cpp/build/bin/llama-cli" --version || true

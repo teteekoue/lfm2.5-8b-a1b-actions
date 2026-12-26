@@ -31,8 +31,10 @@
 - Les pull requests qui modifient le workflow lancent aussi un test smoke.
 - En mode serveur, l'URL active est publiée dans le statut GitHub Deployment `llama-api` ;
   `bash scripts/current-api-url.sh` la récupère sans lire les logs.
-- Cache `actions/cache` clé `lfm25-8b-a1b-q4km-v2` : restore binaires + modèle ;
+- Cache `actions/cache` clé `lfm25-8b-a1b-q4km-v3` : restore binaires + modèle ;
   `save-always: true` ; le step de vérification re-télécharge le modèle si taille < 4 Go.
+- Construire avec `GGML_NATIVE=OFF` : les runners GitHub Actions peuvent exposer des jeux
+  d'instructions CPU différents ; ne jamais restaurer un binaire optimisé pour un hôte.
 
 ## Recettes (gh CLI)
 ```bash

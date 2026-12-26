@@ -54,6 +54,8 @@ aussi la latence HTTP totale ; les valeurs détaillées sont publiées dans le r
   llama-server + `/v1/chat/completions` local, avec `tail` des logs en `if: failure()`.
 - **Cache 4,85 Go corrompu / restauration partielle** → `save-always: true` +
   auto-réparation dans le step de vérif (re-téléchargement si taille < 4 Go) + clé `v2`.
+- **`Illegal instruction` au démarrage depuis un binaire caché** → les capacités CPU varient
+  entre runners ; compiler llama.cpp avec `GGML_NATIVE=OFF` et isoler le nouveau cache (`v3`).
 - **`content: ""` / `finish_reason: "length"`** : modèle **reasoning** — la CoT
   arrive en `reasoning_content` AVANT. Budget `max_tokens` ≥ 1024–2048 ;
   côté SDK : `reasoning_content` à lire explicitement, `top_k` via `extra_body`.
