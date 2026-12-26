@@ -51,7 +51,10 @@ on:
   # Push sans marqueur = simple smoke test (garde le pipeline vert).
   push:
     branches:
-      - arena/d47d099f-lfm3-8b-actions
+      - main
+    paths:
+      - .github/workflows/lfm25-inference.yml
+  pull_request:
     paths:
       - .github/workflows/lfm25-inference.yml
 
@@ -394,7 +397,10 @@ jobs:
               -d @"$RUNNER_TEMP/bench_${name}.json" \
               -o "$RUNNER_TEMP/bench_${name}.out.json" -w "%{http_code}" || echo "curl-fail")
             t1=$(date +%s.%N)
-            echo "HTTP $HTTP_CODE — temps total: $(echo "$t1 - $t0" | bc)s"
+            ELAPSED=$(echo "$t1 - $t0" | bc)
+            echo "$ELAPSED" > "$RUNNER_TEMP/bench_${name}.latency"
+            echo "$HTTP_CODE" > "$RUNNER_TEMP/bench_${name}.http"
+            echo "HTTP $HTTP_CODE — latence totale: ${ELAPSED}s"
             jq -r '{prompt_n: .timings.prompt_n, prompt_per_second: .timings.prompt_per_second,
                     predicted_n: .timings.predicted_n, predicted_per_second: .timings.predicted_per_second,
                     total_tokens: (.usage.total_tokens // null)}' "$RUNNER_TEMP/bench_${name}.out.json" 2>/dev/null \
@@ -409,15 +415,17 @@ jobs:
           {
             echo "## 📊 Benchmarks (llama-server, contexte courant)"
             echo ""
-            echo "| Test | prompt tok/s | decode tok/s |"
-            echo "| --- | --- | --- |"
+            echo "| Test | HTTP | latence totale (s) | prompt tok/s | decode tok/s |"
+            echo "| --- | --- | --- | --- | --- |"
             for f in short longctx creative; do
+              LATENCY=$(cat "$RUNNER_TEMP/bench_${f}.latency" 2>/dev/null || echo "?")
+              HTTP=$(cat "$RUNNER_TEMP/bench_${f}.http" 2>/dev/null || echo "?")
               PPS=$(jq -r '.timings.prompt_per_second // "?"' "$RUNNER_TEMP/bench_${f}.out.json" 2>/dev/null || echo "?")
               DPS=$(jq -r '.timings.predicted_per_second // "?"' "$RUNNER_TEMP/bench_${f}.out.json" 2>/dev/null || echo "?")
-              echo "| $f | $PPS | $DPS |"
+              echo "| $f | $HTTP | $LATENCY | $PPS | $DPS |"
             done
             echo ""
-            echo "_(pp = prefill/prompt, tg = decode/generation — mesures internes llama-server)_"
+            echo "_Latence = durée HTTP totale côté runner ; pp = prefill/prompt, tg = decode/generation._"
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: "Mode serveur — maintenir en ligne et surveiller"
