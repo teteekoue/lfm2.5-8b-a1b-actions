@@ -40,6 +40,9 @@ aussi la latence HTTP totale ; les valeurs détaillées sont publiées dans le r
    `mode=serveur`, `contexte=131072`, `duree=320`. Le humain peut dispatcher par le bouton.
 7. **Sampling Liquid AI** : temp 0.2 / top_k 80 / repeat_penalty 1.05 — ne pas modifier
    sans mesure chiffrée.
+8. **Récupération de l'URL éphémère** : publier un statut de déploiement GitHub `llama-api`
+   pendant le serveur ; `scripts/current-api-url.sh` interroge l'API GitHub et ne persiste
+   pas le tunnel dans le dépôt.
 
 ## Pièges rencontrés (ne pas retomber dedans)
 - **Échec silencieux llama-cli** (stderr non capturé, TTY requis) → tout passe par

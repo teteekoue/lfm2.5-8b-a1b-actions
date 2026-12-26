@@ -19,12 +19,15 @@
    `reasoning_content` de `content`.
 
 ## Le workflow en 30 secondes
-`.github/workflows/lfm25-inference.yml` — job unique `inference`, `permissions: {}`.
+`.github/workflows/lfm25-inference.yml` — job unique `inference`, permissions minimales
+`deployments: write` pour publier l'URL éphémère.
 - Dispatch manuel (humain) : **Actions → Run workflow** avec `mode` / `prompt` /
   `duree_minutes` / `contexte`.
 - Push avec `[deploy-serveur]` dans le message **sur `main`** :
   mode serveur forcé (contexte 131072, tunnel ~5h20). Push sans marqueur ⇒ smoke test.
 - Les pull requests qui modifient le workflow lancent aussi un test smoke.
+- En mode serveur, l'URL active est publiée dans le statut GitHub Deployment `llama-api` ;
+  `bash scripts/current-api-url.sh` la récupère sans lire les logs.
 - Cache `actions/cache` clé `lfm25-8b-a1b-q4km-v2` : restore binaires + modèle ;
   `save-always: true` ; le step de vérification re-télécharge le modèle si taille < 4 Go.
 
