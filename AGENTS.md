@@ -22,10 +22,9 @@
 `.github/workflows/lfm25-inference.yml` — job unique `inference`, `permissions: {}`.
 - Dispatch manuel (humain) : **Actions → Run workflow** avec `mode` / `prompt` /
   `duree_minutes` / `contexte`.
-- Push avec `[deploy-serveur]` dans le message **sur la branche cible du trigger** :
+- Push avec `[deploy-serveur]` dans le message **sur `main`** :
   mode serveur forcé (contexte 131072, tunnel ~5h20). Push sans marqueur ⇒ smoke test.
-  ⚠️ Le trigger pointe historiquement vers `arena/d47d099f-lfm3-8b-actions` :
-  à porter sur la branche courante pour réactiver l'auto-test.
+- Les pull requests qui modifient le workflow lancent aussi un test smoke.
 - Cache `actions/cache` clé `lfm25-8b-a1b-q4km-v2` : restore binaires + modèle ;
   `save-always: true` ; le step de vérification re-télécharge le modèle si taille < 4 Go.
 
@@ -61,7 +60,7 @@ Et les métriques côté serveur sont dans le résumé du run (étape « Benchma
 
 ## Politique de contribution
 1. Une PR = un périmètre ; titre préfixé `feat:` / `fix:` / `docs:` / `chore:`.
-2. Toute modif de workflow ⇒ run de validation sur la branche **avant** merge.
+2. Toute modif de workflow ⇒ run de validation sur la pull request **avant** merge.
 3. Mettre à jour `CONTEXT.md` (décisions nouvelles) dans la **même** PR.
 4. Ne jamais suggérer un contournement de la limite d'allowlist réseau ou de
    l'authentification GitHub Apps — la limite est la contrainte de conception.

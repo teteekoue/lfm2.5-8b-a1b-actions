@@ -1,4 +1,4 @@
-# lfm3-8b-actions
+# lfm2.5-8b-a1b-actions
 
 > Inférence **100 % gratuite et sans GPU** d'un LLM sur les runners publics
 > GitHub Actions — **Liquid AI LFM2.5-8B-A1B** via llama.cpp, exposé partout :
@@ -28,7 +28,7 @@ LFM2.5-8B-A1B-Q4_K_M.gguf  (~4,8 Go — cache actions/cache « lfm25-8b-a1b-q4km
 
 **Actions → « Inference IA LFM2.5-8B-A1B (CPU gratuit) » → Run workflow**
 
-🔗 Lien direct : https://github.com/teteekoue/lfm3-8b-actions/actions/workflows/lfm25-inference.yml
+🔗 Lien direct : https://github.com/teteekoue/lfm2.5-8b-a1b-actions/actions/workflows/lfm25-inference.yml
 
 ### Mode `smoke` — test rapide (~2–5 min une fois le cache chaud)
 Prompt libre → la réponse est affichée dans les logs du job (et le résumé de l'étape).
@@ -65,7 +65,7 @@ Secrets optionnels (Settings → Secrets and variables → Actions) :
 
 ## Performances (4 vCPU)
 
-| Étape | Attendu | **Mesuré** (run [#51954158611](https://github.com/teteekoue/lfm3-8b-actions/actions/runs/51954158611)) |
+| Étape | Attendu | **Mesuré** (run [#51954158611](https://github.com/teteekoue/lfm2.5-8b-a1b-actions/actions/runs/51954158611)) |
 |---|---|---|
 | Prefill (lecture du prompt) | 60–110 tok/s | ~33–44 tok/s sur petits prompts |
 | Decode, contexte < 8k | 18–25 tok/s | **~23,3 tok/s** ✅ |
@@ -73,10 +73,10 @@ Secrets optionnels (Settings → Secrets and variables → Actions) :
 
 ### Benchmarks intégrés
 
-En mode `serveur`, une étape **« Benchmark d'inference (vitesses) »** mesure
-`prompt_per_second` / `predicted_per_second` via l'API locale (champ `timings`) sur 3 prompts
-(question courte, prefill lourd ~3 000 tokens, explication créative). Résultats dans les logs
-et le résumé du job.
+En mode `serveur`, une étape **« Benchmark d'inference (vitesses) »** mesure la latence HTTP
+totale et `prompt_per_second` / `predicted_per_second` via l'API locale (champ `timings`) sur
+3 prompts (question courte, prefill lourd ~3 000 tokens, explication créative). Résultats dans
+les logs et le résumé du job. Les changements du workflow sont aussi testés sur les pull requests.
 
 ## ⚠️ Le modèle est reasoning — l'erreur n°1 à éviter
 
@@ -109,8 +109,8 @@ for chunk in r:
 
 ## Déploiement automatique par push
 
-Un push sur la branche cible du trigger `push` du workflow contenant `[deploy-serveur]`
-dans le message du commit déclenche directement le mode serveur (contexte 131072,
+Un push sur `main` contenant `[deploy-serveur]` dans le message du commit
+déclenche directement le mode serveur (contexte 131072,
 tunnel ~5 h 20). Un push sans marqueur relance un simple smoke test.
 Le dispatch manuel reste disponible via **Run workflow** ci-dessus.
 

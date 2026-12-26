@@ -1,7 +1,7 @@
-# CONTEXT.md — Mémoire de projet (lfm3-8b-actions)
+# CONTEXT.md — Mémoire de projet (lfm2.5-8b-a1b-actions)
 
-> À lire EN PREMIER. État au 26/12/2026 : `main` = `067dff2`.
-> Workflow fusionné (PR #1, #2, #3), CI vérifiée verte sur la branche d'agent.
+> À lire EN PREMIER. État au 26/12/2026 : dépôt renommé selon le nom complet du modèle ;
+> les PR initiales sont fusionnées dans `main`.
 
 ## Ce que c'est
 Exécuter un LLM **100 % gratuitement et sans GPU** sur les runners publics GitHub
@@ -14,14 +14,15 @@ quantifié **Q4_K_M**, servi par **llama.cpp `llama-server`**, exposé :
 ## Runs de référence
 | Run | Contenu | Résultat |
 |---|---|---|
-| [#51950881821](https://github.com/teteekoue/lfm3-8b-actions/actions/runs/51950881821) | 1re tentative (llama-cli) | ❌ échec silencieux → pivot vers llama-server local |
-| [#51951612270](https://github.com/teteekoue/lfm3-8b-actions/actions/runs/51951612270) | smoke via llama-server+curl | ✅ |
-| [#51952319102](https://github.com/teteekoue/lfm3-8b-actions/actions/runs/51952319102) | échec sur cache corrompu | ❌ → fixes anti-corruption + clé `v2` |
-| [#51952511931](https://github.com/teteekoue/lfm3-8b-actions/actions/runs/51952511931) | cache v2 sain | ✅ + « Post Cache » OK |
-| [#51954158611](https://github.com/teteekoue/lfm3-8b-actions/actions/runs/51954158611) | **déploiement serveur 128k** | ✅ tunnel up en ~7 min, benchmark OK, keepalive ~320 min |
+| [#51950881821](https://github.com/teteekoue/lfm2.5-8b-a1b-actions/actions/runs/51950881821) | 1re tentative (llama-cli) | ❌ échec silencieux → pivot vers llama-server local |
+| [#51951612270](https://github.com/teteekoue/lfm2.5-8b-a1b-actions/actions/runs/51951612270) | smoke via llama-server+curl | ✅ |
+| [#51952319102](https://github.com/teteekoue/lfm2.5-8b-a1b-actions/actions/runs/51952319102) | échec sur cache corrompu | ❌ → fixes anti-corruption + clé `v2` |
+| [#51952511931](https://github.com/teteekoue/lfm2.5-8b-a1b-actions/actions/runs/51952511931) | cache v2 sain | ✅ + « Post Cache » OK |
+| [#51954158611](https://github.com/teteekoue/lfm2.5-8b-a1b-actions/actions/runs/51954158611) | **déploiement serveur 128k** | serveur et benchmark démarrés ; keepalive encore actif à 14:45 UTC |
 
-Mesures client (utilisateur, depuis son PC) : `/health` → ok ; decode **~23,3 tok/s** ;
-prefill 33–44 tok/s (petits prompts).
+Mesures client précédentes (depuis le PC du propriétaire) : `/health` → ok ; decode
+**~23,3 tok/s** ; prefill 33–44 tok/s (petits prompts). Le benchmark serveur mesure désormais
+aussi la latence HTTP totale ; les valeurs détaillées sont publiées dans le résumé du run.
 
 ## Décisions & pourquoi
 1. **LFM2.5-8B-A1B** : seul « grand » modèle exploitable sur 4 vCPU
@@ -55,9 +56,7 @@ prefill 33–44 tok/s (petits prompts).
   **conclusions d'étapes** (`gh run view <id> --json jobs`) et garder les scripts simples.
 - **`gh pr edit` + `&&` enchaîné** : un échec GraphQL (dépréciation Projects classic)
   fait échouer toute la chaîne → chaîner les ops autonomes séparément.
-- **Trigger `push` cible la branche d'origine** (`arena/d47d099f-lfm3-8b-actions`, mergée) :
-  sur une nouvelle branche, le porter (ou utiliser le dispatch manuel humain), sinon
-  aucun auto-test au push.
+- Le trigger `push` vise `main` et les pull requests testent les changements du workflow.
 
 ## Non-objectifs / limites assumées
 - Pas d'instance permanente possible : tout déploiement est ≤ 6 h, URL jetable.
@@ -66,7 +65,7 @@ prefill 33–44 tok/s (petits prompts).
   (fournir les fichiers du dépôt dans le prompt).
 
 ## Pistes / à faire
-- Porter le trigger push vers la branche active ou passer à un pattern `arena/**` + marqueur.
+- Mesurer et publier les latences et débits sur plusieurs runs, notamment à 64k–128k de contexte.
 - Ajouter la cible `llama-bench` (build + étape bench officielle).
 - Grammaires **GBNF** pour sortie JSON stricte (classification d'issues/PR).
 - Basculer sur `ubuntu-24.04-arm` si le débit devient critique (+15–25 % annoncé).
@@ -77,7 +76,7 @@ prefill 33–44 tok/s (petits prompts).
 - Modèle + GGUF : https://huggingface.co/LiquidAI/LFM2.5-8B-A1B-GGUF
 - Docs Liquid AI : https://docs.liquid.ai (recommandations de sampling, reasoning)
 - Workflow : `.github/workflows/lfm25-inference.yml`
-- PRs : [#1](https://github.com/teteekoue/lfm3-8b-actions/pull/1) workflow ·
-  [#2](https://github.com/teteekoue/lfm3-8b-actions/pull/2) contexte max + deploy push ·
-  [#3](https://github.com/teteekoue/lfm3-8b-actions/pull/3) docs reasoning ·
-  [#4](https://github.com/teteekoue/lfm3-8b-actions/pull/4) README + CONTEXT + AGENTS
+- PRs : [#1](https://github.com/teteekoue/lfm2.5-8b-a1b-actions/pull/1) workflow ·
+  [#2](https://github.com/teteekoue/lfm2.5-8b-a1b-actions/pull/2) contexte max + deploy push ·
+  [#3](https://github.com/teteekoue/lfm2.5-8b-a1b-actions/pull/3) docs reasoning ·
+  [#4](https://github.com/teteekoue/lfm2.5-8b-a1b-actions/pull/4) README + CONTEXT + AGENTS
