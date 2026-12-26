@@ -67,7 +67,6 @@ mesure prefill (`prompt_per_second`) et decode (`predicted_per_second`) via l'AP
 Un push sur la branche de travail avec le marqueur `[deploy-serveur]` dans le message du commit
 déclenche directement le mode serveur (contexte max, tunnel ~5 h 20). Un push sans marqueur
 relance un simple smoke test. Le dispatch manuel reste disponible via **Run workflow**.
-Ne monter à `-c 65536`/`131072` que pour des jobs d'analyse longue.
 
 ## Limites
 
