@@ -14,7 +14,7 @@
 #      automatique (contexte MAX 131072, tunnel actif ~5h20)
 #
 #  Dépôt public → minutes gratuites illimitées (job plafonné à 6 h).
-#  Cache : binaire llama.cpp + modèle GGUF (~4,85 Go) via actions/cache (10 Go).
+#  Cache : binaires llama.cpp + modèle GGUF choisi (≤ ~5,2 Go) via actions/cache (10 Go).
 # ============================================================================
 name: "Inference IA LFM2.5-8B-A1B (CPU gratuit)"
 
@@ -28,6 +28,13 @@ on:
         options:
           - smoke
           - serveur
+      modele:
+        description: "Version du modèle à lancer"
+        type: choice
+        default: standard
+        options:
+          - standard
+          - abliterated
       prompt:
         description: "Prompt envoye au modele (mode smoke)"
         type: string
@@ -72,8 +79,11 @@ jobs:
     timeout-minutes: 360
 
     env:
-      MODEL_URL: https://huggingface.co/LiquidAI/LFM2.5-8B-A1B-GGUF/resolve/main/LFM2.5-8B-A1B-Q4_K_M.gguf
-      MODEL_FILE: LFM2.5-8B-A1B-Q4_K_M.gguf
+      MODEL_VARIANT: ${{ github.event.inputs.modele == 'abliterated' && 'abliterated' || 'standard' }}
+      MODEL_NAME: ${{ github.event.inputs.modele == 'abliterated' && 'Huihui-LFM2.5-8B-A1B-abliterated.i1-Q4_K_M' || 'LFM2.5-8B-A1B-Q4_K_M' }}
+      MODEL_URL: ${{ github.event.inputs.modele == 'abliterated' && 'https://huggingface.co/mradermacher/Huihui-LFM2.5-8B-A1B-abliterated-i1-GGUF/resolve/main/Huihui-LFM2.5-8B-A1B-abliterated.i1-Q4_K_M.gguf' || 'https://huggingface.co/LiquidAI/LFM2.5-8B-A1B-GGUF/resolve/main/LFM2.5-8B-A1B-Q4_K_M.gguf' }}
+      MODEL_FILE: ${{ github.event.inputs.modele == 'abliterated' && 'Huihui-LFM2.5-8B-A1B-abliterated.i1-Q4_K_M.gguf' || 'LFM2.5-8B-A1B-Q4_K_M.gguf' }}
+      MODEL_DIR: ${{ github.event.inputs.modele == 'abliterated' && 'models-abliterated' || 'models' }}
 
     steps:
       - name: Ressources du runner (disque / RAM / CPU)
@@ -120,7 +130,7 @@ jobs:
           fi
 
       # -------------------------------------------------------------------
-      #  Cache : binaires llama.cpp + modèle GGUF (~4,85 Go, plafond cache = 10 Go)
+      #  Cache : binaires llama.cpp + modèle GGUF choisi (plafond cache = 10 Go)
       # -------------------------------------------------------------------
       - name: Cache llama.cpp + modele GGUF
         id: cache-ai
@@ -128,9 +138,9 @@ jobs:
         with:
           path: |
             ~/llama.cpp/build/bin
-            ~/models
-          key: lfm25-8b-a1b-q4km-v2
-          restore-keys: lfm25-8b-a1b-
+            ~/models${{ github.event.inputs.modele == 'abliterated' && '-abliterated' || '' }}
+          key: lfm25-${{ github.event.inputs.modele == 'abliterated' && 'abliterated-' || '' }}8b-a1b-q4km-v3
+          restore-keys: lfm25-${{ github.event.inputs.modele == 'abliterated' && 'abliterated-' || '8b-a1b-' }}
           save-always: true # conserver le cache meme si un step d'inference echoue
 
       - name: Installer les dependances de build
@@ -146,26 +156,26 @@ jobs:
           rm -rf "$HOME/llama.cpp"
           git clone --depth 1 https://github.com/ggml-org/llama.cpp "$HOME/llama.cpp"
           cmake -S "$HOME/llama.cpp" -B "$HOME/llama.cpp/build" \
-            -DGGML_NATIVE=ON -DCMAKE_BUILD_TYPE=Release
+            -DGGML_NATIVE=OFF -DCMAKE_BUILD_TYPE=Release
           cmake --build "$HOME/llama.cpp/build" --config Release \
             -j "$(nproc)" --target llama-cli llama-server
           "$HOME/llama.cpp/build/bin/llama-cli" --version || true
 
-      - name: Telecharger le modele LFM2.5-8B-A1B Q4_K_M (~4,8 Go)
+      - name: Telecharger le modele selectionne (~4,8–5,2 Go)
         if: steps.cache-ai.outputs.cache-hit != 'true'
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }} # optionnel : seulement si le depot HF devient restreint
         run: |
           set -euo pipefail
-          mkdir -p "$HOME/models"
+          mkdir -p "$HOME/$MODEL_DIR"
           AUTH_ARGS=()
           if [ -n "${HF_TOKEN:-}" ]; then AUTH_ARGS+=(-H "Authorization: Bearer $HF_TOKEN"); fi
           curl -fL --retry 5 --retry-delay 10 --continue-at - \
             "${AUTH_ARGS[@]}" \
             "$MODEL_URL" \
-            -o "$HOME/models/$MODEL_FILE"
-          ls -lh "$HOME/models"
-          SIZE=$(stat -c%s "$HOME/models/$MODEL_FILE")
+            -o "$HOME/$MODEL_DIR/$MODEL_FILE"
+          ls -lh "$HOME/$MODEL_DIR"
+          SIZE=$(stat -c%s "$HOME/$MODEL_DIR/$MODEL_FILE")
           echo "Taille du fichier : $SIZE octets"
           # ~4,8 Go attendus ; < 4 Go = telechargement incomplet ou acces refuse
           if [ "$SIZE" -lt 4000000000 ]; then
@@ -178,7 +188,7 @@ jobs:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
         run: |
           set -euo pipefail
-          FILE="$HOME/models/$MODEL_FILE"
+          FILE="$HOME/$MODEL_DIR/$MODEL_FILE"
           MIN_BYTES=4000000000
           if [ -f "$FILE" ]; then
             SIZE=$(stat -c%s "$FILE")
@@ -188,7 +198,7 @@ jobs:
           fi
           if [ "$SIZE" -lt "$MIN_BYTES" ]; then
             echo "::warning::Modele absent ou trop petit ($SIZE octets) — re-telechargement complet…"
-            mkdir -p "$HOME/models"
+            mkdir -p "$HOME/$MODEL_DIR"
             AUTH_ARGS=()
             if [ -n "${HF_TOKEN:-}" ]; then AUTH_ARGS+=(-H "Authorization: Bearer $HF_TOKEN"); fi
             curl -fL --retry 5 --retry-delay 10 "${AUTH_ARGS[@]}" "$MODEL_URL" -o "$FILE"
@@ -199,13 +209,13 @@ jobs:
               exit 1
             fi
           fi
-          ls -lh "$HOME/models"
+          ls -lh "$HOME/$MODEL_DIR"
           "$HOME/llama.cpp/build/bin/llama-server" --version || { echo "::error::llama-server introuvable/cassee dans le cache — incremente la cle cache."; exit 1; }
 
       # ===================================================================
       #  MODE smoke : inference ponctuelle via llama-server + API locale
       # ===================================================================
-      - name: "Mode smoke — inference LFM2.5-8B-A1B"
+      - name: "Mode smoke — inference du modèle sélectionné"
         if: steps.cfg.outputs.mode == 'smoke'
         env:
           PROMPT: ${{ github.event.inputs.prompt }}
@@ -220,7 +230,8 @@ jobs:
 
           # Sampling recommande par Liquid AI : temp 0.2 / top_k 80 / repeat_penalty 1.05
           nohup "$HOME/llama.cpp/build/bin/llama-server" \
-            -m "$HOME/models/$MODEL_FILE" \
+            -m "$HOME/$MODEL_DIR/$MODEL_FILE" \
+            --alias "$MODEL_NAME" \
             -t 4 -b 512 -c "${CTX}" \
             --cache-type-k q8_0 --cache-type-v q8_0 \
             --temp 0.2 --top-k 80 --repeat-penalty 1.05 \
@@ -249,8 +260,8 @@ jobs:
           curl -fsS --max-time 10 http://127.0.0.1:8080/v1/models || echo "(/v1/models indisponible)"
           echo "::endgroup::"
 
-          jq -n --arg p "$PROMPT" \
-            '{model:"LFM2.5-8B-A1B-Q4_K_M",
+          jq -n --arg p "$PROMPT" --arg model "$MODEL_NAME" \
+            '{model:$model,
               messages:[{role:"user",content:$p}],
               max_tokens:512, temperature:0.2, top_k:80, stream:false}' \
             > "$RUNNER_TEMP/payload.json"
@@ -279,7 +290,7 @@ jobs:
           echo "$CONTENU"
           echo "========================================="
           {
-            echo "## Reponse du modele (LFM2.5-8B-A1B)"
+            echo "## Reponse du modele ($MODEL_NAME)"
             echo ""
             echo '```'
             echo "$CONTENU"
@@ -299,6 +310,10 @@ jobs:
         run: |
           set -euo pipefail
           KEY_ARGS=()
+          if [ "$MODEL_VARIANT" = "abliterated" ] && [ -z "${LLAMA_API_KEY:-}" ]; then
+            echo "::error::Le mode serveur avec le modèle abliterated exige le secret LLAMA_API_KEY pour protéger l'API publique."
+            exit 1
+          fi
           if [ -n "${LLAMA_API_KEY:-}" ]; then
             KEY_ARGS+=(--api-key "$LLAMA_API_KEY")
             echo "Authentification par cle active (secret LLAMA_API_KEY)."
@@ -307,7 +322,8 @@ jobs:
           fi
           echo "Contexte : ${CTX} tokens (KV cache q8_0)"
           nohup "$HOME/llama.cpp/build/bin/llama-server" \
-            -m "$HOME/models/$MODEL_FILE" \
+            -m "$HOME/$MODEL_DIR/$MODEL_FILE" \
+            --alias "$MODEL_NAME" \
             -t 4 -b 512 -c "${CTX}" \
             --cache-type-k q8_0 --cache-type-v q8_0 \
             --temp 0.2 --top-k 80 --repeat-penalty 1.05 \
@@ -359,7 +375,7 @@ jobs:
             echo ""
             echo "- **URL du tunnel** : \`$URL\`"
             echo "- **API compatible OpenAI** : \`$URL/v1/chat/completions\`"
-            echo "- **Modele** : LFM2.5-8B-A1B (Q4_K_M)"
+            echo "- **Modele** : $MODEL_NAME"
             echo "- **Contexte max** : 131 072 tokens (KV cache q8_0)"
             echo ""
             echo "### Depuis ton ordinateur"
@@ -368,7 +384,7 @@ jobs:
             echo "curl $URL/v1/chat/completions \\"
             echo "  -H \"Content-Type: application/json\" \\"
             echo "  -H \"Authorization: Bearer <LLAMA_API_KEY>\"   # seulement si le secret est defini"
-            echo "  -d '{\"model\":\"LFM2.5-8B-A1B-Q4_K_M\",\"messages\":[{\"role\":\"user\",\"content\":\"Bonjour ! Presente-toi en une phrase.\"}],\"max_tokens\":256}'"
+            echo "  -d '{\"model\":\"$MODEL_NAME\",\"messages\":[{\"role\":\"user\",\"content\":\"Bonjour ! Présente-toi en une phrase.\"}],\"max_tokens\":256}'"
             echo '```'
             echo ""
             echo "> ⚠️ L'URL est publique pour quiconque la possede. Sans secret \`LLAMA_API_KEY\`, aucune authentification n'est requise."
@@ -406,8 +422,8 @@ jobs:
           bench() {
             local name="$1" prompt="$2" max_tokens="$3"
             echo "================ $name ================"
-            jq -n --arg p "$prompt" --argjson mt "$max_tokens" \
-              '{model:"LFM2.5-8B-A1B-Q4_K_M",messages:[{role:"user",content:$p}],max_tokens:$mt,temperature:0.2,top_k:80,stream:false}' \
+              jq -n --arg p "$prompt" --arg model "$MODEL_NAME" --argjson mt "$max_tokens" \
+                '{model:$model,messages:[{role:"user",content:$p}],max_tokens:$mt,temperature:0.2,top_k:80,stream:false}' \
               > "$RUNNER_TEMP/bench_${name}.json"
             local t0 t1
             t0=$(date +%s.%N)

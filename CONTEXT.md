@@ -43,12 +43,19 @@ aussi la latence HTTP totale ; les valeurs détaillées sont publiées dans le r
 8. **Récupération de l'URL éphémère** : publier un statut de déploiement GitHub `llama-api`
    pendant le serveur ; `scripts/current-api-url.sh` interroge l'API GitHub et ne persiste
    pas le tunnel dans le dépôt.
+9. **Modèle sélectionnable** : le dispatch manuel peut utiliser le modèle officiel (défaut)
+   ou le GGUF communautaire Huihui ablitéré i1 Q4_K_M (~5,16 Go), téléchargé dans un cache
+   séparé. Sa licence amont est LFM Open License v1.0 ; le modèle réduit les refus et son
+   comportement n'a pas été évalué indépendamment ici. Le mode serveur l'exige protégé par
+   `LLAMA_API_KEY`.
 
 ## Pièges rencontrés (ne pas retomber dedans)
 - **Échec silencieux llama-cli** (stderr non capturé, TTY requis) → tout passe par
   llama-server + `/v1/chat/completions` local, avec `tail` des logs en `if: failure()`.
 - **Cache 4,85 Go corrompu / restauration partielle** → `save-always: true` +
   auto-réparation dans le step de vérif (re-téléchargement si taille < 4 Go) + clé `v2`.
+- **`Illegal instruction` au démarrage depuis un binaire caché** → les capacités CPU varient
+  entre runners ; compiler llama.cpp avec `GGML_NATIVE=OFF` et isoler le nouveau cache (`v3`).
 - **`content: ""` / `finish_reason: "length"`** : modèle **reasoning** — la CoT
   arrive en `reasoning_content` AVANT. Budget `max_tokens` ≥ 1024–2048 ;
   côté SDK : `reasoning_content` à lire explicitement, `top_k` via `extra_body`.
@@ -77,6 +84,7 @@ aussi la latence HTTP totale ; les valeurs détaillées sont publiées dans le r
 
 ## Liens utiles
 - Modèle + GGUF : https://huggingface.co/LiquidAI/LFM2.5-8B-A1B-GGUF
+- Variante ablitérée GGUF : https://huggingface.co/mradermacher/Huihui-LFM2.5-8B-A1B-abliterated-i1-GGUF
 - Docs Liquid AI : https://docs.liquid.ai (recommandations de sampling, reasoning)
 - Workflow : `.github/workflows/lfm25-inference.yml`
 - PRs : [#1](https://github.com/teteekoue/lfm2.5-8b-a1b-actions/pull/1) workflow ·

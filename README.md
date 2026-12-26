@@ -39,6 +39,14 @@ Prompt libre → la réponse est affichée dans les logs du job (et le résumé 
    dans les logs + résumé de l'étape.
 3. Le job reste en ligne `duree_minutes` (défaut 45, max 330) en surveillant les deux processus.
 
+Au lancement manuel, choisis `modele=standard` ou `modele=abliterated`. Le modèle standard
+reste le défaut. La variante ablitérée utilise
+[Huihui-LFM2.5-8B-A1B-abliterated i1 Q4_K_M](https://huggingface.co/mradermacher/Huihui-LFM2.5-8B-A1B-abliterated-i1-GGUF)
+(~5,16 Go); son premier lancement télécharge et met en cache son propre fichier.
+Cette variante communautaire est annoncée comme réduisant les refus de sécurité et n'est pas
+évaluée indépendamment par ce dépôt. Pour l'exposer via le tunnel, configure obligatoirement
+le secret `LLAMA_API_KEY`. Utilise comme champ `model` la valeur retournée par `/v1/models`.
+
 Pour récupérer l'URL courante depuis un terminal authentifié avec `gh` :
 
 ```bash
@@ -61,15 +69,16 @@ curl https://<url>.trycloudflare.com/v1/chat/completions \
 | Entrée | Défaut | Rôle |
 |---|---|---|
 | `mode` | `smoke` | `smoke` (réponse dans les logs) ou `serveur` (tunnel public) |
+| `modele` | `standard` | `standard` ou variante communautaire `abliterated` |
 | `prompt` | prompt sécurité GitHub | Prompt du mode smoke |
 | `duree_minutes` | `45` | Durée de vie du mode serveur (≤ 330 min) |
 | `contexte` | **`131072`** | 8192 / 16384 / 32768 / 65536 / 131072 (max du modèle) — KV cache `q8_0` (~1,6 Go à 128k) |
 
-Secrets optionnels (Settings → Secrets and variables → Actions) :
+Secrets (Settings → Secrets and variables → Actions) :
 
 | Secret | Rôle |
 |---|---|
-| `LLAMA_API_KEY` | Exige `Authorization: Bearer <clé>` sur l'API en mode serveur |
+| `LLAMA_API_KEY` | Exige `Authorization: Bearer <clé>` sur l'API en mode serveur; obligatoire pour `modele=abliterated` |
 | `HF_TOKEN` | Téléchargement du modèle si le dépôt Hugging Face devient restreint |
 
 ## Performances (4 vCPU)
