@@ -1,0 +1,344 @@
+# ============================================================================
+#  Inférence IA locale SANS GPU sur les runners gratuits GitHub Actions
+#  Modèle : Liquid AI LFM2.5-8B-A1B (8,3B paramètres total, ~1,5B actifs)
+#  Quantification : Q4_K_M via llama.cpp — ~4,8 Go, contexte jusqu'à 128k
+#
+#  Deux modes (workflow_dispatch) :
+#    - smoke   : prompt libre → réponse affichée dans les logs + résumé d'étape
+#    - serveur : llama-server + Cloudflare Quick Tunnel (https://xxxx.trycloudflare.com)
+#                pour accéder au modèle depuis TON ordinateur pendant N minutes
+#
+#  Dépôt public → minutes gratuites illimitées (job plafonné à 6 h).
+#  Cache : binaire llama.cpp + modèle GGUF (~4,85 Go) via actions/cache (10 Go gratuits).
+# ============================================================================
+name: "Inference IA LFM2.5-8B-A1B (CPU gratuit)"
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "smoke = reponse dans les logs | serveur = API llama-server + tunnel Cloudflare (acces depuis ton PC)"
+        type: choice
+        default: smoke
+        options:
+          - smoke
+          - serveur
+      prompt:
+        description: "Prompt envoye au modele (mode smoke)"
+        type: string
+        required: true
+        default: "Resume en 5 lignes les bonnes pratiques de securite pour un workflow GitHub Actions."
+      duree_minutes:
+        description: "Mode serveur uniquement : duree de vie du serveur en minutes (max 330)"
+        type: string
+        default: "45"
+  # Auto-test : se declenche lors de la modification de ce fichier sur la branche.
+  push:
+    branches:
+      - arena/d2c0d7cb-lfm3-8b-actions
+    paths:
+      - .github/workflows/lfm25-inference.yml
+
+concurrency:
+  group: lfm25-inference-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions: {} # aucun besoin d'API GitHub : least privilege
+
+jobs:
+  inference:
+    name: "LFM2.5-8B-A1B (Q4_K_M) sur 4 vCPU"
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+
+    env:
+      MODEL_URL: https://huggingface.co/LiquidAI/LFM2.5-8B-A1B-GGUF/resolve/main/LFM2.5-8B-A1B-Q4_K_M.gguf
+      MODEL_FILE: LFM2.5-8B-A1B-Q4_K_M.gguf
+
+    steps:
+      - name: Ressources du runner (disque / RAM / CPU)
+        run: |
+          df -h
+          free -m
+          echo "CPU count: $(nproc)"
+
+      # -------------------------------------------------------------------
+      #  Cache : binaires llama.cpp + modèle GGUF (~4,85 Go, plafond cache = 10 Go)
+      # -------------------------------------------------------------------
+      - name: Cache llama.cpp + modele GGUF
+        id: cache-ai
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/llama.cpp/build/bin
+            ~/models
+          key: lfm25-8b-a1b-q4km-v2
+          restore-keys: lfm25-8b-a1b-
+          save-always: true # conserver le cache meme si un step d'inference echoue
+
+      - name: Installer les dependances de build
+        if: steps.cache-ai.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake build-essential libcurl4-openssl-dev git curl ca-certificates
+
+      - name: Compiler llama.cpp (optimisations CPU natives)
+        if: steps.cache-ai.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          rm -rf "$HOME/llama.cpp"
+          git clone --depth 1 https://github.com/ggml-org/llama.cpp "$HOME/llama.cpp"
+          cmake -S "$HOME/llama.cpp" -B "$HOME/llama.cpp/build" \
+            -DGGML_NATIVE=ON -DCMAKE_BUILD_TYPE=Release
+          cmake --build "$HOME/llama.cpp/build" --config Release \
+            -j "$(nproc)" --target llama-cli llama-server
+          "$HOME/llama.cpp/build/bin/llama-cli" --version || true
+
+      - name: Telecharger le modele LFM2.5-8B-A1B Q4_K_M (~4,8 Go)
+        if: steps.cache-ai.outputs.cache-hit != 'true'
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }} # optionnel : seulement si le depot HF devient restreint
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/models"
+          AUTH_ARGS=()
+          if [ -n "${HF_TOKEN:-}" ]; then AUTH_ARGS+=(-H "Authorization: Bearer $HF_TOKEN"); fi
+          curl -fL --retry 5 --retry-delay 10 --continue-at - \
+            "${AUTH_ARGS[@]}" \
+            "$MODEL_URL" \
+            -o "$HOME/models/$MODEL_FILE"
+          ls -lh "$HOME/models"
+          SIZE=$(stat -c%s "$HOME/models/$MODEL_FILE")
+          echo "Taille du fichier : $SIZE octets"
+          # ~4,8 Go attendus ; < 4 Go = telechargement incomplet ou acces refuse
+          if [ "$SIZE" -lt 4000000000 ]; then
+            echo "::error::Fichier trop petit ($SIZE octets) — echec du telechargement ou depot Hugging Face restreint (ajoute le secret HF_TOKEN)."
+            exit 1
+          fi
+
+      - name: Verifier le modele (taille) et auto-reparer si le cache est corrompu
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: |
+          set -euo pipefail
+          FILE="$HOME/models/$MODEL_FILE"
+          MIN_BYTES=4000000000
+          if [ -f "$FILE" ]; then
+            SIZE=$(stat -c%s "$FILE")
+            echo "Taille du modele : $SIZE octets"
+          else
+            SIZE=0
+          fi
+          if [ "$SIZE" -lt "$MIN_BYTES" ]; then
+            echo "::warning::Modele absent ou trop petit ($SIZE octets) — re-telechargement complet…"
+            mkdir -p "$HOME/models"
+            AUTH_ARGS=()
+            if [ -n "${HF_TOKEN:-}" ]; then AUTH_ARGS+=(-H "Authorization: Bearer $HF_TOKEN"); fi
+            curl -fL --retry 5 --retry-delay 10 "${AUTH_ARGS[@]}" "$MODEL_URL" -o "$FILE"
+            SIZE=$(stat -c%s "$FILE")
+            echo "Apres re-telechargement : $SIZE octets"
+            if [ "$SIZE" -lt "$MIN_BYTES" ]; then
+              echo "::error::Modele toujours trop petit ($SIZE octets) apres re-telechargement."
+              exit 1
+            fi
+          fi
+          ls -lh "$HOME/models"
+          "$HOME/llama.cpp/build/bin/llama-server" --version || { echo "::error::llama-server introuvable/cassee dans le cache — incremente la cle cache."; exit 1; }
+
+      # ===================================================================
+      #  MODE smoke : inference ponctuelle via llama-server + API locale
+      #  (plus fiable qu'un appel CLI : pas de dependance aux flags de
+      #   llama-cli, template de chat applique cote serveur)
+      # ===================================================================
+      - name: "Mode smoke — inference LFM2.5-8B-A1B"
+        if: github.event_name == 'push' || github.event.inputs.mode == 'smoke'
+        env:
+          PROMPT: ${{ github.event.inputs.prompt }}
+        run: |
+          set -euo pipefail
+          PROMPT="${PROMPT:-Resume en 5 lignes les bonnes pratiques de securite pour un workflow GitHub Actions.}"
+          echo "::group::Prompt"
+          echo "$PROMPT"
+          echo "::endgroup::"
+
+          # Sampling recommande par Liquid AI : temp 0.2 / top_k 80 / repeat_penalty 1.05
+          nohup "$HOME/llama.cpp/build/bin/llama-server" \
+            -m "$HOME/models/$MODEL_FILE" \
+            -t 4 -c 16384 \
+            --cache-type-k q8_0 --cache-type-v q8_0 \
+            --temp 0.2 --top-k 80 --repeat-penalty 1.05 \
+            --host 127.0.0.1 --port 8080 \
+            > "$RUNNER_TEMP/llama-server.log" 2>&1 &
+          SRV=$!
+          trap 'kill $SRV 2>/dev/null || true' EXIT
+
+          for i in $(seq 1 180); do
+            if curl -fsS --max-time 5 http://127.0.0.1:8080/health > /dev/null 2>&1; then
+              echo "llama-server pret apres $((i * 2))s"; break
+            fi
+            if ! kill -0 "$SRV" 2>/dev/null; then
+              echo "::error::llama-server s'est arrete pendant le chargement"
+              tail -200 "$RUNNER_TEMP/llama-server.log"
+              exit 1
+            fi
+            if [ "$i" -eq 180 ]; then
+              echo "::error::llama-server ne repond pas sur /health apres 360s"
+              tail -200 "$RUNNER_TEMP/llama-server.log"
+              exit 1
+            fi
+            sleep 2
+          done
+          echo "::group::Modeles exposes par l'API"
+          curl -fsS --max-time 10 http://127.0.0.1:8080/v1/models || echo "(/v1/models indisponible)"
+          echo "::endgroup::"
+
+          jq -n --arg p "$PROMPT" \
+            '{model:"LFM2.5-8B-A1B-Q4_K_M",
+              messages:[{role:"user",content:$p}],
+              max_tokens:512, temperature:0.2, top_k:80, stream:false}' \
+            > "$RUNNER_TEMP/payload.json"
+          echo "::group::Requete JSON"; cat "$RUNNER_TEMP/payload.json"; echo "::endgroup::"
+
+          set +e
+          HTTP_CODE=$(curl -sS -X POST http://127.0.0.1:8080/v1/chat/completions \
+            --retry 3 --retry-delay 3 --retry-all-errors --max-time 300 \
+            -H "Content-Type: application/json" \
+            -d @"$RUNNER_TEMP/payload.json" \
+            -o "$RUNNER_TEMP/response.json" \
+            -w "%{http_code}")
+          CURL_EXIT=$?
+          set -e
+          echo "HTTP $HTTP_CODE (curl exit $CURL_EXIT)"
+          if [ "$CURL_EXIT" -ne 0 ]; then
+            echo "::error::La requete vers l'API locale a echoue (curl exit $CURL_EXIT, HTTP $HTTP_CODE)"
+            echo "::group::response.json (si present)"; cat "$RUNNER_TEMP/response.json" 2>/dev/null; echo "::endgroup::"
+            echo "::group::llama-server.log"; tail -200 "$RUNNER_TEMP/llama-server.log"; echo "::endgroup::"
+            exit 1
+          fi
+          echo "::group::Reponse brute (JSON)"; jq '.' "$RUNNER_TEMP/response.json"; echo "::endgroup::"
+
+          CONTENU=$(jq -r '.choices[0].message.content // "ERREUR: pas de choices[].message.content"' "$RUNNER_TEMP/response.json")
+          echo "================ REPONSE ================"
+          echo "$CONTENU"
+          echo "========================================="
+          {
+            echo "## Reponse du modele (LFM2.5-8B-A1B)"
+            echo ""
+            echo '```'
+            echo "$CONTENU"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          kill "$SRV" 2>/dev/null || true
+
+      # ===================================================================
+      #  MODE serveur : llama-server + Cloudflare Quick Tunnel
+      #  -> acces depuis TON PC via https://xxxx.trycloudflare.com
+      # ===================================================================
+      - name: "Mode serveur — demarrer llama-server (OpenAI-compatible)"
+        if: github.event_name == 'workflow_dispatch' && github.event.inputs.mode == 'serveur'
+        env:
+          LLAMA_API_KEY: ${{ secrets.LLAMA_API_KEY }} # optionnel mais CONSEILLE (sinon l'URL est ouverte)
+        run: |
+          set -euo pipefail
+          KEY_ARGS=()
+          if [ -n "${LLAMA_API_KEY:-}" ]; then
+            KEY_ARGS+=(--api-key "$LLAMA_API_KEY")
+            echo "Authentification par cle active (secret LLAMA_API_KEY)."
+          else
+            echo "::warning::Aucune cle configuree — toute personne connaissant l'URL du tunnel pourra appeler le modele. Ajoute le secret LLAMA_API_KEY pour proteger l'API."
+          fi
+          nohup "$HOME/llama.cpp/build/bin/llama-server" \
+            -m "$HOME/models/$MODEL_FILE" \
+            -t 4 -c 16384 \
+            --cache-type-k q8_0 --cache-type-v q8_0 \
+            --temp 0.2 --top-k 80 --repeat-penalty 1.05 \
+            --host 127.0.0.1 --port 8080 \
+            "${KEY_ARGS[@]}" \
+            > "$RUNNER_TEMP/llama-server.log" 2>&1 &
+          echo "llama-server PID : $!"
+          # Attente du chargement du modele (jusqu'a ~4 min)
+          for i in $(seq 1 120); do
+            if curl -fsS http://127.0.0.1:8080/health > /dev/null 2>&1; then
+              echo "llama-server OK apres $((i * 2))s"
+              break
+            fi
+            if [ "$i" -eq 120 ]; then
+              echo "::error::llama-server ne repond pas sur /health apres 240s"
+              tail -150 "$RUNNER_TEMP/llama-server.log"
+              exit 1
+            fi
+            sleep 2
+            if [ $((i % 15)) -eq 0 ]; then echo "… chargement ($((i * 2))s)"; tail -2 "$RUNNER_TEMP/llama-server.log" || true; fi
+          done
+
+      - name: "Mode serveur — installer cloudflared et ouvrir le Quick Tunnel"
+        if: github.event_name == 'workflow_dispatch' && github.event.inputs.mode == 'serveur'
+        run: |
+          set -euo pipefail
+          curl -fL --retry 3 -o "$RUNNER_TEMP/cloudflared" \
+            https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64
+          chmod +x "$RUNNER_TEMP/cloudflared"
+          sudo mv "$RUNNER_TEMP/cloudflared" /usr/local/bin/cloudflared
+          cloudflared --version
+          nohup cloudflared tunnel --url http://127.0.0.1:8080 --no-autoupdate \
+            > "$RUNNER_TEMP/cloudflared.log" 2>&1 &
+          echo "cloudflared PID : $!"
+          URL=""
+          for i in $(seq 1 60); do
+            URL=$(grep -Eo 'https://[a-z0-9-]+\.trycloudflare\.com' "$RUNNER_TEMP/cloudflared.log" | head -1 || true)
+            if [ -n "$URL" ]; then break; fi
+            sleep 2
+          done
+          if [ -z "$URL" ]; then
+            echo "::error::Quick Tunnel non etabli — voir ci-dessous"
+            cat "$RUNNER_TEMP/cloudflared.log"
+            exit 1
+          fi
+          echo "QUICK_TUNNEL_URL=$URL" >> "$GITHUB_ENV"
+          {
+            echo "## 🚀 Serveur IA en ligne (mode serveur)"
+            echo ""
+            echo "- **URL du tunnel** : \`$URL\`"
+            echo "- **API compatible OpenAI** : \`$URL/v1/chat/completions\`"
+            echo "- **Modele** : LFM2.5-8B-A1B (Q4_K_M)"
+            echo ""
+            echo "### Depuis ton ordinateur"
+            echo ""
+            echo '```bash'
+            echo "curl $URL/v1/chat/completions \\"
+            echo "  -H \"Content-Type: application/json\" \\"
+            echo "  -H \"Authorization: Bearer <LLAMA_API_KEY>\"   # seulement si le secret est defini"
+            echo "  -d '{\"model\":\"LFM2.5-8B-A1B-Q4_K_M\",\"messages\":[{\"role\":\"user\",\"content\":\"Bonjour ! Presente-toi en une phrase.\"}],\"max_tokens\":256}'"
+            echo '```'
+            echo ""
+            echo "> ⚠️ L'URL est publique pour quiconque la possede. Sans secret \`LLAMA_API_KEY\`, aucune authentification n'est requise."
+            echo "> Le tunnel **meurt a la fin du job** (ou apres la duree choisie)."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: "Mode serveur — maintenir en ligne et surveiller"
+        if: github.event_name == 'workflow_dispatch' && github.event.inputs.mode == 'serveur'
+        env:
+          DUREE: ${{ github.event.inputs.duree_minutes }}
+        run: |
+          set -euo pipefail
+          MIN="${DUREE:-45}"
+          [[ "$MIN" =~ ^[0-9]+$ ]] || { echo "duree_minutes invalide ($MIN), 45 par defaut"; MIN=45; }
+          if [ "$MIN" -gt 330 ]; then echo "Plafonne a 330 minutes"; MIN=330; fi
+          echo "==============================================="
+          echo "  Tunnel actif  : ${QUICK_TUNNEL_URL}"
+          echo "  Duree prevue  : ${MIN} minutes"
+          echo "==============================================="
+          for ((i = 1; i <= MIN; i++)); do
+            sleep 60
+            pgrep -x llama-server > /dev/null || { echo "::error::llama-server est mort"; tail -60 "$RUNNER_TEMP/llama-server.log"; exit 1; }
+            pgrep -x cloudflared  > /dev/null || { echo "::error::cloudflared est mort";  tail -80 "$RUNNER_TEMP/cloudflared.log"; exit 1; }
+            echo "${i}/${MIN} min ecoulees — tunnel toujours actif"
+          done
+          echo "Fin de la fenetre de disponibilite. Le job va se terminer."
+
+      - name: Logs (en cas d'echec)
+        if: failure()
+        run: |
+          echo "===== llama-server.log ====="; tail -80 "$RUNNER_TEMP/llama-server.log" || true
+          echo "===== cloudflared.log ======"; tail -100 "$RUNNER_TEMP/cloudflared.log" || true
+          echo "===== response.json ========"; cat "$RUNNER_TEMP/response.json" 2>/dev/null || true
