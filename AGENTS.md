@@ -21,8 +21,11 @@
 ## Le workflow en 30 secondes
 `.github/workflows/lfm25-inference.yml` — job unique `inference`, permissions minimales
 `deployments: write` pour publier l'URL éphémère.
-- Dispatch manuel (humain) : **Actions → Run workflow** avec `mode` / `prompt` /
+- Dispatch manuel (humain) : **Actions → Run workflow** avec `mode` / `modele` / `prompt` /
   `duree_minutes` / `contexte`.
+- `modele=standard` (défaut) conserve le modèle LiquidAI officiel ; `modele=abliterated`
+  télécharge le GGUF Huihui i1 Q4_K_M dans un cache distinct. En mode serveur, ce choix
+  exige `LLAMA_API_KEY` ; ne jamais publier cette variante sur le tunnel sans authentification.
 - Push avec `[deploy-serveur]` dans le message **sur `main`** :
   mode serveur forcé (contexte 131072, tunnel ~5h20). Push sans marqueur ⇒ smoke test.
 - Les pull requests qui modifient le workflow lancent aussi un test smoke.
