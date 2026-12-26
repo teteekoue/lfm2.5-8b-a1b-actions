@@ -54,7 +54,19 @@ curl https://<url>.trycloudflare.com/v1/chat/completions \
 | Decode, contexte 32k | 12–18 tok/s |
 | Decode, contexte 64k–128k | 8–14 tok/s |
 
-Le contexte est fixé à **16 384 tokens** (`-c 16384`) avec KV cache quantifié `q8_0` (~0,4 Go).
+Le contexte est réglable via l'entrée `contexte` (8192 / 16384 / 32768 / 65536 / **131072**, défaut **131 072 — le maximum du modèle**), avec KV cache quantifié `q8_0` (~1,6 Go à 128k).
+
+### Benchmarks intégrés
+
+En mode `serveur`, après l'ouverture du tunnel, une étape **« Benchmark d'inference (vitesses) »**
+mesure prefill (`prompt_per_second`) et decode (`predicted_per_second`) via l'API locale
+(champ `timings` de llama-server) sur 3 prompts : question courte, prefill lourd (~3 000 tokens) et explication créative. Les résultats s'affichent dans les logs et le résumé du job.
+
+### Déploiement automatique par push
+
+Un push sur la branche de travail avec le marqueur `[deploy-serveur]` dans le message du commit
+déclenche directement le mode serveur (contexte max, tunnel ~5 h 20). Un push sans marqueur
+relance un simple smoke test. Le dispatch manuel reste disponible via **Run workflow**.
 Ne monter à `-c 65536`/`131072` que pour des jobs d'analyse longue.
 
 ## Limites

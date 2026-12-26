@@ -1,15 +1,20 @@
 # ============================================================================
 #  Inférence IA locale SANS GPU sur les runners gratuits GitHub Actions
 #  Modèle : Liquid AI LFM2.5-8B-A1B (8,3B paramètres total, ~1,5B actifs)
-#  Quantification : Q4_K_M via llama.cpp — ~4,8 Go, contexte jusqu'à 128k
+#  Quantification : Q4_K_M via llama.cpp — ~4,8 Go, contexte jusqu'à 128 000 tokens
 #
-#  Deux modes (workflow_dispatch) :
-#    - smoke   : prompt libre → réponse affichée dans les logs + résumé d'étape
+#  Modes :
+#    - smoke   : prompt libre → réponse dans les logs + résumé (via llama-server local)
 #    - serveur : llama-server + Cloudflare Quick Tunnel (https://xxxx.trycloudflare.com)
-#                pour accéder au modèle depuis TON ordinateur pendant N minutes
+#                → API OpenAI-compatible accessible depuis TON PC
+#
+#  Déclencheurs :
+#    - workflow_dispatch : choix mode / prompt / duree_minutes / contexte
+#    - push [deploy-serveur] sur la branche courante : déploiement serveur
+#      automatique (contexte MAX 131072, tunnel actif ~5h20)
 #
 #  Dépôt public → minutes gratuites illimitées (job plafonné à 6 h).
-#  Cache : binaire llama.cpp + modèle GGUF (~4,85 Go) via actions/cache (10 Go gratuits).
+#  Cache : binaire llama.cpp + modèle GGUF (~4,85 Go) via actions/cache (10 Go).
 # ============================================================================
 name: "Inference IA LFM2.5-8B-A1B (CPU gratuit)"
 
@@ -29,13 +34,24 @@ on:
         required: true
         default: "Resume en 5 lignes les bonnes pratiques de securite pour un workflow GitHub Actions."
       duree_minutes:
-        description: "Mode serveur uniquement : duree de vie du serveur en minutes (max 330)"
+        description: "Mode serveur : duree de vie du serveur en minutes (max 330)"
         type: string
         default: "45"
-  # Auto-test : se declenche lors de la modification de ce fichier sur la branche.
+      contexte:
+        description: "Fenetre de contexte en tokens (KV cache q8_0 divise sa RAM par ~2)"
+        type: choice
+        default: "131072"
+        options:
+          - "8192"
+          - "16384"
+          - "32768"
+          - "65536"
+          - "131072"
+  # Déploiement serveur automatique sur push avec marqueur [deploy-serveur].
+  # Push sans marqueur = simple smoke test (garde le pipeline vert).
   push:
     branches:
-      - arena/d2c0d7cb-lfm3-8b-actions
+      - arena/d47d099f-lfm3-8b-actions
     paths:
       - .github/workflows/lfm25-inference.yml
 
@@ -61,6 +77,43 @@ jobs:
           df -h
           free -m
           echo "CPU count: $(nproc)"
+
+      - name: Déterminer le mode (dispatch manuel ou déploiement via push)
+        id: cfg
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          COMMIT_MSG: ${{ github.event.head_commit.message }}
+          INPUT_MODE: ${{ github.event.inputs.mode }}
+          INPUT_DUREE: ${{ github.event.inputs.duree_minutes }}
+          INPUT_CTX: ${{ github.event.inputs.contexte }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" = "push" ]; then
+            if printf '%s' "$COMMIT_MSG" | grep -qF '[deploy-serveur]'; then
+              echo "Déploiement serveur déclenché par push (contexte MAX 131072, tunnel ~320 min)"
+              {
+                echo "mode=serveur"
+                echo "duree=320"
+                echo "contexte=131072"
+                echo "deploy=true"
+              } >> "$GITHUB_OUTPUT"
+            else
+              echo "Smoke test standard (push sans marqueur [deploy-serveur])"
+              {
+                echo "mode=smoke"
+                echo "duree=10"
+                echo "contexte=16384"
+                echo "deploy=false"
+              } >> "$GITHUB_OUTPUT"
+            fi
+          else
+            {
+              echo "mode=${INPUT_MODE:-smoke}"
+              echo "duree=${INPUT_DUREE:-45}"
+              echo "contexte=${INPUT_CTX:-131072}"
+              echo "deploy=false"
+            } >> "$GITHUB_OUTPUT"
+          fi
 
       # -------------------------------------------------------------------
       #  Cache : binaires llama.cpp + modèle GGUF (~4,85 Go, plafond cache = 10 Go)
@@ -147,16 +200,16 @@ jobs:
 
       # ===================================================================
       #  MODE smoke : inference ponctuelle via llama-server + API locale
-      #  (plus fiable qu'un appel CLI : pas de dependance aux flags de
-      #   llama-cli, template de chat applique cote serveur)
       # ===================================================================
       - name: "Mode smoke — inference LFM2.5-8B-A1B"
-        if: github.event_name == 'push' || github.event.inputs.mode == 'smoke'
+        if: steps.cfg.outputs.mode == 'smoke'
         env:
           PROMPT: ${{ github.event.inputs.prompt }}
+          CTX: ${{ steps.cfg.outputs.contexte }}
         run: |
           set -euo pipefail
           PROMPT="${PROMPT:-Resume en 5 lignes les bonnes pratiques de securite pour un workflow GitHub Actions.}"
+          echo "Contexte : ${CTX} tokens"
           echo "::group::Prompt"
           echo "$PROMPT"
           echo "::endgroup::"
@@ -164,7 +217,7 @@ jobs:
           # Sampling recommande par Liquid AI : temp 0.2 / top_k 80 / repeat_penalty 1.05
           nohup "$HOME/llama.cpp/build/bin/llama-server" \
             -m "$HOME/models/$MODEL_FILE" \
-            -t 4 -c 16384 \
+            -t 4 -b 512 -c "${CTX}" \
             --cache-type-k q8_0 --cache-type-v q8_0 \
             --temp 0.2 --top-k 80 --repeat-penalty 1.05 \
             --host 127.0.0.1 --port 8080 \
@@ -235,9 +288,10 @@ jobs:
       #  -> acces depuis TON PC via https://xxxx.trycloudflare.com
       # ===================================================================
       - name: "Mode serveur — demarrer llama-server (OpenAI-compatible)"
-        if: github.event_name == 'workflow_dispatch' && github.event.inputs.mode == 'serveur'
+        if: steps.cfg.outputs.mode == 'serveur'
         env:
           LLAMA_API_KEY: ${{ secrets.LLAMA_API_KEY }} # optionnel mais CONSEILLE (sinon l'URL est ouverte)
+          CTX: ${{ steps.cfg.outputs.contexte }}
         run: |
           set -euo pipefail
           KEY_ARGS=()
@@ -247,23 +301,24 @@ jobs:
           else
             echo "::warning::Aucune cle configuree — toute personne connaissant l'URL du tunnel pourra appeler le modele. Ajoute le secret LLAMA_API_KEY pour proteger l'API."
           fi
+          echo "Contexte : ${CTX} tokens (KV cache q8_0)"
           nohup "$HOME/llama.cpp/build/bin/llama-server" \
             -m "$HOME/models/$MODEL_FILE" \
-            -t 4 -c 16384 \
+            -t 4 -b 512 -c "${CTX}" \
             --cache-type-k q8_0 --cache-type-v q8_0 \
             --temp 0.2 --top-k 80 --repeat-penalty 1.05 \
             --host 127.0.0.1 --port 8080 \
             "${KEY_ARGS[@]}" \
             > "$RUNNER_TEMP/llama-server.log" 2>&1 &
           echo "llama-server PID : $!"
-          # Attente du chargement du modele (jusqu'a ~4 min)
-          for i in $(seq 1 120); do
-            if curl -fsS http://127.0.0.1:8080/health > /dev/null 2>&1; then
+          # Attente du chargement du modele (jusqu'a ~5 min en 131k)
+          for i in $(seq 1 150); do
+            if curl -fsS --max-time 5 http://127.0.0.1:8080/health > /dev/null 2>&1; then
               echo "llama-server OK apres $((i * 2))s"
               break
             fi
-            if [ "$i" -eq 120 ]; then
-              echo "::error::llama-server ne repond pas sur /health apres 240s"
+            if [ "$i" -eq 150 ]; then
+              echo "::error::llama-server ne repond pas sur /health apres 300s"
               tail -150 "$RUNNER_TEMP/llama-server.log"
               exit 1
             fi
@@ -272,7 +327,7 @@ jobs:
           done
 
       - name: "Mode serveur — installer cloudflared et ouvrir le Quick Tunnel"
-        if: github.event_name == 'workflow_dispatch' && github.event.inputs.mode == 'serveur'
+        if: steps.cfg.outputs.mode == 'serveur'
         run: |
           set -euo pipefail
           curl -fL --retry 3 -o "$RUNNER_TEMP/cloudflared" \
@@ -301,6 +356,7 @@ jobs:
             echo "- **URL du tunnel** : \`$URL\`"
             echo "- **API compatible OpenAI** : \`$URL/v1/chat/completions\`"
             echo "- **Modele** : LFM2.5-8B-A1B (Q4_K_M)"
+            echo "- **Contexte max** : 131 072 tokens (KV cache q8_0)"
             echo ""
             echo "### Depuis ton ordinateur"
             echo ""
@@ -315,10 +371,59 @@ jobs:
             echo "> Le tunnel **meurt a la fin du job** (ou apres la duree choisie)."
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: "Mode serveur — maintenir en ligne et surveiller"
-        if: github.event_name == 'workflow_dispatch' && github.event.inputs.mode == 'serveur'
+      - name: "Mode serveur — benchmark d'inference (vitesses)"
+        if: steps.cfg.outputs.mode == 'serveur'
+        continue-on-error: true # le benchmark ne doit pas casser le deploiement
         env:
-          DUREE: ${{ github.event.inputs.duree_minutes }}
+          LLAMA_API_KEY: ${{ secrets.LLAMA_API_KEY }}
+        run: |
+          set -euo pipefail
+          AUTH=()
+          if [ -n "${LLAMA_API_KEY:-}" ]; then AUTH=(-H "Authorization: Bearer $LLAMA_API_KEY"); fi
+
+          bench() {
+            local name="$1" prompt="$2" max_tokens="$3"
+            echo "================ $name ================"
+            jq -n --arg p "$prompt" --argjson mt "$max_tokens" \
+              '{model:"LFM2.5-8B-A1B-Q4_K_M",messages:[{role:"user",content:$p}],max_tokens:$mt,temperature:0.2,top_k:80,stream:false}' \
+              > "$RUNNER_TEMP/bench_${name}.json"
+            local t0 t1
+            t0=$(date +%s.%N)
+            HTTP_CODE=$(curl -sS -X POST http://127.0.0.1:8080/v1/chat/completions \
+              --max-time 600 -H "Content-Type: application/json" "${AUTH[@]}" \
+              -d @"$RUNNER_TEMP/bench_${name}.json" \
+              -o "$RUNNER_TEMP/bench_${name}.out.json" -w "%{http_code}" || echo "curl-fail")
+            t1=$(date +%s.%N)
+            echo "HTTP $HTTP_CODE — temps total: $(echo "$t1 - $t0" | bc)s"
+            jq -r '{prompt_n: .timings.prompt_n, prompt_per_second: .timings.prompt_per_second,
+                    predicted_n: .timings.predicted_n, predicted_per_second: .timings.predicted_per_second,
+                    total_tokens: (.usage.total_tokens // null)}' "$RUNNER_TEMP/bench_${name}.out.json" 2>/dev/null \
+              || { echo "(timings absents) — usage :"; jq '.usage' "$RUNNER_TEMP/bench_${name}.out.json"; }
+          }
+
+          bench short "Reponds en une phrase : qu'est-ce que la bande passante memoire ?" 96
+          BIG=$(for i in $(seq 1 120); do printf "Les systemes embarques modernes combinent convolution et attention pour offrir un compromis performance memoire. "; done)
+          bench longctx "$BIG" 64
+          bench creative "Explique en 6 phrases comment fonctionne l'attention multi-tetes." 256
+
+          {
+            echo "## 📊 Benchmarks (llama-server, contexte courant)"
+            echo ""
+            echo "| Test | prompt tok/s | decode tok/s |"
+            echo "| --- | --- | --- |"
+            for f in short longctx creative; do
+              PPS=$(jq -r '.timings.prompt_per_second // "?"' "$RUNNER_TEMP/bench_${f}.out.json" 2>/dev/null || echo "?")
+              DPS=$(jq -r '.timings.predicted_per_second // "?"' "$RUNNER_TEMP/bench_${f}.out.json" 2>/dev/null || echo "?")
+              echo "| $f | $PPS | $DPS |"
+            done
+            echo ""
+            echo "_(pp = prefill/prompt, tg = decode/generation — mesures internes llama-server)_"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: "Mode serveur — maintenir en ligne et surveiller"
+        if: steps.cfg.outputs.mode == 'serveur'
+        env:
+          DUREE: ${{ steps.cfg.outputs.duree }}
         run: |
           set -euo pipefail
           MIN="${DUREE:-45}"
